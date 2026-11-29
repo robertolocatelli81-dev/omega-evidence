@@ -1,0 +1,7 @@
+# Weekly update proposals for the GitHub Actions pinned by commit in .github/workflows (each one a pull request to review).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
