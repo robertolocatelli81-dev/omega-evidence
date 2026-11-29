@@ -26,8 +26,8 @@ jobs:
         python-version: ["3.9", "3.11", "3.13"]
         cryptography: ["yes", "no"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install package
@@ -50,7 +50,7 @@ jobs:
         run: |
           SEED="${{ github.event.inputs.seed }}"; SEED="${SEED:-${{ github.run_number }}}"
           python tests/fuzz_toolkit.py --seed "$SEED" --iterations 5000 --ablate signature --findings-dir "ablation-${{ matrix.python-version }}-${{ matrix.cryptography }}" | tail -1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: "fuzz-${{ matrix.python-version }}-cryptography-${{ matrix.cryptography }}"
