@@ -130,6 +130,29 @@ def _tlv(tag: int, v: bytes) -> bytes:
     return bytes([tag]) + ln + v
 
 
+def status_granted(tsr: bytes) -> bool:
+    """True only for a TimeStampResp whose PKIStatusInfo (RFC 3161 §2.4.2) reads, as strict DER: status granted (0) or
+    granted with modifications (1), at most a statusString of UTF8Strings without control characters, no failInfo.
+    Read from the bytes, never from `openssl ts -reply -text`, which prints the TSA's free text as it is: a rejection
+    whose text held a line break wrote "Status: Granted." and a "Message data" block of its own (review of 4/12/2026)."""
+    try:
+        kids = _items(_one(bytes(tsr), "TimeStampResp", 0x30), "TimeStampResp")
+        if not kids or kids[0][0] != 0x30:
+            return False
+        st = _items(kids[0][1], "PKIStatusInfo")
+        if not st or st[0][0] != 0x02 or _uint(st[0][1], "PKIStatus") not in (0, 1):
+            return False
+        rest = st[1:]
+        if rest and rest[0][0] == 0x30:
+            texts = _items(rest[0][1], "PKIFreeText")
+            if not texts or any(tag != 0x0C or any(c < 0x20 or c == 0x7F for c in v) for tag, v in texts):
+                return False
+            rest = rest[1:]
+        return not rest
+    except DerError:
+        return False
+
+
 def read_reply(tsr: bytes) -> Optional[Dict]:
     """The facts of a TimeStampResp whose token's signer is named by subjectKeyIdentifier, read as strict DER:
     {"granted", "hash_algorithm", "imprint_hex", "token_der", "certificates", "signer_info", "tst_info"}; None for a reply

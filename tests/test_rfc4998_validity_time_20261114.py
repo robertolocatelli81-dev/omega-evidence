@@ -408,12 +408,14 @@ class TestValidityTimeOfRenewedTokens(unittest.TestCase):
                                                   ("time[2]-rfc3161", "PASS")], res)
 
     def test_gen_time_of_needs_a_clean_openssl_exit(self):
+        granted = base64.b64encode(bytes.fromhex("30053003020100")).decode()   # gen_time_of reads a granted reply only
         fake = mock.Mock(return_value=mock.Mock(returncode=1, stdout="Time stamp: Mar 11 08:52:08 2025 GMT\n"))
         with mock.patch.object(T, "_run_openssl", fake):
-            self.assertIsNone(T.gen_time_of(base64.b64encode(b"x").decode()))
+            self.assertIsNone(T.gen_time_of(granted))
         fake.return_value = mock.Mock(returncode=0, stdout="Time stamp: Mar 11 08:52:08 2025 GMT\n")
         with mock.patch.object(T, "_run_openssl", fake):
-            self.assertEqual(T.gen_time_of(base64.b64encode(b"x").decode()), 1741683128)
+            self.assertEqual(T.gen_time_of(granted), 1741683128)
+            self.assertIsNone(T.gen_time_of(base64.b64encode(bytes.fromhex("30053003020102")).decode()))   # a rejection
 
     def test_verify_at_time(self):
         exp = self._tsa("short_g", 2)

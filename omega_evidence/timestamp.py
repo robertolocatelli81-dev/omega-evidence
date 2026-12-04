@@ -108,9 +108,12 @@ def gen_time_of(tsr_b64: str, timeout: int = 15) -> Optional[int]:
     try:
         p = os.path.join(d, "t.tsr")
         raw = base64.b64decode(tsr_b64)
+        if not _tsa_keyid.status_granted(raw):   # the free text of a rejection wrote a "Time stamp:" line of its own
+            return None
         with open(p, "wb") as f:
             f.write(raw)
-        r = _run_openssl([exe, "ts", "-reply", "-in", p, "-text"], capture_output=True, text=True, timeout=timeout)
+        r = _run_openssl([exe, "ts", "-reply", "-in", p, "-text"],   # classe-ok: C18 granted by the DER, just above
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         g = _gen_time_from_text(r.stdout or "") if r.returncode == 0 else None
         if g is None:   # 0.12.0: a signer named by subjectKeyIdentifier, which openssl ts does not print
             facts = _tsa_keyid.read_reply(raw)
@@ -123,28 +126,35 @@ def gen_time_of(tsr_b64: str, timeout: int = 15) -> Optional[int]:
         shutil.rmtree(d, ignore_errors=True)
 
 
+_HEXDUMP_ROW = re.compile(r"    [0-9a-f]{4} - ((?:[0-9a-f]{2}[ -]){0,15}[0-9a-f]{2})(?: |$)")
+
+
 def _reply_facts(exe: str, tsr_path: str, timeout: int, run=subprocess.run):
-    """(granted, imprint_hex) read from an RFC 3161 reply with `openssl ts -reply -text`: what the reply CLAIMS, not
-    proof that a real TSA issued it (that needs `ts -verify` with a trust anchor)."""
+    """(granted, imprint_hex) of an RFC 3161 reply: what the reply CLAIMS, not proof that a real TSA issued it (that needs
+    `ts -verify` with a trust anchor). The status is read from the DER (`_tsa_keyid.status_granted`); the imprint from
+    `openssl ts -reply -text` only on a granted reply, whose free text then holds no line break, so the one line
+    "Message data:" is openssl's own (review of 4/12/2026: a rejection's free text wrote both)."""
+    with open(tsr_path, "rb") as fh:
+        raw = fh.read(TSA_REPLY_MAX_BYTES + 1)
+    if len(raw) > TSA_REPLY_MAX_BYTES or not _tsa_keyid.status_granted(raw):
+        return False, ""
+    # UTF-8 with replacement, never the system's encoding: openssl prints a free-text character U+0080..U+00FF as ONE raw
+    # byte, so under UTF-8 "é" raised UnicodeDecodeError on a genuine token, and under ISO-8859-1 the byte 0x85 became
+    # U+0085, a line break for splitlines(): the free text of a granted reply wrote its own "Message data:" again
     r = run(  # nosec B603 - decode only, fixed args, no shell
-        [exe, "ts", "-reply", "-in", tsr_path, "-text"], capture_output=True, text=True, timeout=timeout)
-    text = r.stdout or ""
-    granted = "Status: Granted" in text or "Granted." in text
-    grab, hexbytes = False, []
-    for ln in text.splitlines():
-        if "Message data:" in ln:
-            grab = True
-            continue
-        if grab:
-            if ln.strip() and ln[0] not in " \t":
-                break
-            if " - " not in ln:
-                continue
-            hexpart = ln.split(" - ", 1)[1].split("   ")[0]
-            for tok in hexpart.replace("-", " ").split():
-                if len(tok) == 2 and all(c in "0123456789abcdefABCDEF" for c in tok):
-                    hexbytes.append(tok.lower())
-    return granted, "".join(hexbytes)
+        [exe, "ts", "-reply", "-in", tsr_path, "-text"],   # classe-ok: C18 granted by the DER, just above
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    text = (r.stdout or "") if r.returncode == 0 else ""   # granted is the DER's word; openssl failing leaves no imprint
+    # «    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......»: only these rows, consecutive, right
+    # after the one line "Message data:"; the first other line ends the block
+    lines, hexbytes = text.splitlines(), []
+    start = lines.index("Message data:") + 1 if "Message data:" in lines else len(lines)
+    for ln in lines[start:]:
+        m = _HEXDUMP_ROW.match(ln)
+        if not m:
+            break
+        hexbytes.append(m.group(1).replace("-", "").replace(" ", ""))
+    return True, "".join(hexbytes)
 
 
 TSA_REPLY_MAX_BYTES = 1024 * 1024   # an RFC 3161 reply with its certificates is a few kB
@@ -572,7 +582,9 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
         out = {"verified": bool(crypto_ok and granted and imprint_ok),
                "crypto_verified": crypto_ok, "granted": granted, "imprint_ok": imprint_ok}
         out.update(stamp_out)
-        if not crypto_ok:
+        if not granted:   # first: openssl's error text of a rejection repeats the TSA's own free text (4/12/2026)
+            out["reason"] = "the TSA did not grant the request"
+        elif not crypto_ok:
             errs = [ln.strip() for ln in vtext.splitlines() if "error" in ln.lower()]
             # the last field of the last error line that is not empty, a source file or a line number: an OpenSSL 3
             # line ends "...:<reason>:<file>.c:<line>:<data>", and <data> is empty for a CA file it cannot load
@@ -581,8 +593,6 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             out["reason"] = (fields[-1] if fields else "openssl ts -verify did not print OK")[:160]
             if "signer certificate not found" in vtext:
                 out["reason"] = _NO_SIGNER
-        elif not granted:
-            out["reason"] = "the TSA did not grant the request"
         elif not imprint_ok:
             out["reason"] = "message imprint differs from the expected digest"
         return out
