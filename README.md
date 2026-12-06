@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.14.1
+pip install omega-evidence==0.14.2
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.14.1
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.14.2
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -453,6 +453,27 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 `drop_pq=True`. Without `cryptography` ≥ 48 (ML-DSA on the OpenSSL 3.5 wheels since 48.0.0; the backend is
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
+
+### 0.14.2 — a TSA rejection is never anchored (4 December 2026)
+
+Security fix for `stamp` / `stamp_pack` and `verify` of RFC 3161 time-stamps. Up to 0.14.1 the status and the
+message imprint of a TSA reply were read from the text that `openssl ts -reply -text` prints, and that text repeats
+the TSA's own free text (statusString) as it is. Measured on 2026-12-04 on the published head (41f6402) with a local
+HTTP server: a **rejection** whose free text held a line break and imitated openssl's lines was recorded by `stamp()`
+as `anchored: True`, and `verify()` with a CA reported `granted: True`, `imprint_ok: True` (with `verified: False`).
+
+- The status is read from the DER of the PKIStatusInfo (`_tsa_keyid.status_granted`): status 0 or 1, free texts only
+  as UTF8String without C0 control characters or DEL, no failInfo. Only a granted reply of at most
+  `TSA_REPLY_MAX_BYTES` is read further, and its imprint comes from the consecutive hex rows right after the one line
+  `Message data:`. `granted` is the DER's word; openssl failing leaves an empty imprint.
+- openssl's output is decoded as UTF-8 with replacement, never with the system encoding. Measured: under ISO-8859-1 a
+  free-text byte 0x85 became U+0085, a line break for `splitlines()`, and a genuine token for another digest under such
+  a granted reply was anchored; under UTF-8 a genuine token whose free text held "é" raised `UnicodeDecodeError`.
+- `gen_time_of` returns `None` for a reply the DER does not grant.
+
+Tests: `tests/test_stamp_granted.py` (three hostile line endings at stamp and verify, red on 0.14.1; 24 DER cases for
+`status_granted`; accented and U+0085 free texts; the read bound at the maximum and one byte over; openssl failing).
+Not run: a test under a real ISO-8859-1 locale.
 
 ### 0.14.1 — a secret given to the toolkit does not come out of it (27 November 2026)
 
