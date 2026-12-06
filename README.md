@@ -1664,7 +1664,8 @@ CI (`ci.yml`) runs the test suite on every push and pull request across Python 3
 ## Contact and citation
 
 - **Questions, interoperability reports, divergences found by your own verifier**: open a thread in this repository's
-  [Discussions](https://github.com/robertolocatelli81-dev/omega-evidence/discussions) or an issue; e-mail: roberto.locatelli.81@gmail.com.
+  [Discussions](https://github.com/robertolocatelli81-dev/omega-evidence/discussions) or an issue.
+- **Security reports**: privately, through GitHub's "Report a vulnerability" on this repository (see `SECURITY.md`).
 - **No paid work**: no paid pilot, support contract or commercial licence is offered: this is non-commercial open
   source.
 - **Licence**: Apache-2.0: use it freely, also in closed products. If you build on it, a note in Discussions helps the roadmap (and tells the author the work is used).
