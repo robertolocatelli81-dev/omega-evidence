@@ -22,6 +22,8 @@ Mutation classes and the rule behind each expected class:
   ledger_unknown_no_rehash             → FAIL (broken chain; naming not required)
   ledger_anchor_fields_top_level       anchored_pack_sha3 + anchored_utc at the top level → PASS (in the closed list)
   pack_body_unknown                    a producer-written body key → PASS, LISTED in pack-fields by all four
+  ledger_core_missing                  0.15.0: core field(s) removed, hashes recomputed → FAIL, named missing_field:<keys>
+  ledger_core_bad_type                 0.15.0: ts not a string / data not an object, hashes recomputed → FAIL, named bad_type:<keys>
 
 Usage: python3 closed_schema_mutants.py [--quick | --n N] [--seed S] [--tree DIR] [--only python,js,go,java] [--js PATH] [--out F]
   --tree points the bench at ANOTHER copy of the repository (positive control: the tree before the alignment must go red);
@@ -254,9 +256,44 @@ def m_pack_body_unknown(rng, p, has_sig, has_tsr):
     return "pack_body_unknown", "PASS", "pack-fields", k
 
 
+def _first_entry(edit):
+    """A rechain() edit: a data entry inserted before the others, `edit` applied to it, idx renumbered (an edit that removes
+    idx removes it from that entry only)."""
+    def fn(es):
+        for i, x in enumerate(es, 1):
+            x["idx"] = i
+        e = {"idx": 0, "ts": "2026-12-06T08:00:00Z", "data": {"n": 0}, "prev_hash": "0" * 64}
+        edit(e)
+        es.insert(0, e)
+    return fn
+
+
+def m_ledger_core_missing(rng, p, has_sig, has_tsr):
+    """0.15.0 (README «### 0.15.0», SPEC_EVIDENCE_FORMAT v0.17 §2.1): a core field removed, hashes recomputed → FAIL, named.
+    The mutated entry is a data entry inserted BEFORE the anchor, so the anchor keeps its data and a verifier without the rule
+    says PASS (the anchor entry itself would also lose the anchor). rechain() rewrites self_hash and every prev_hash after
+    the first, so the subsets come from idx / ts / data and that first entry's prev_hash."""
+    lp = p[:-5] + ".ledger.jsonl"
+    pool = ["data", "idx", "prev_hash", "ts"]
+    drop = sorted(rng.sample(pool, rng.randint(1, len(pool))))
+    rechain(lp, _first_entry(lambda e: [e.pop(k) for k in drop]))
+    return "ledger_core_missing", "FAIL", "ledger-chain", "broken chain (missing_field:" + ",".join(drop) + ")"
+
+
+def m_ledger_core_bad_type(rng, p, has_sig, has_tsr):
+    """0.15.0: ts not a string or data not an object (null included), hashes recomputed → FAIL, named bad_type."""
+    lp = p[:-5] + ".ledger.jsonl"
+    wrong = {"ts": [None, 0, -1, 2 ** 53 - 1, True, False, [], ["x"], {}, {"t": "x"}],
+             "data": [None, 0, 1, True, False, "", "x", [], [{}]]}
+    keys = sorted(rng.sample(["data", "ts"], rng.randint(1, 2)))
+    vals = {k: rng.choice(wrong[k]) for k in keys}
+    rechain(lp, _first_entry(lambda e: e.update(vals)))
+    return "ledger_core_bad_type", "FAIL", "ledger-chain", "broken chain (bad_type:" + ",".join(keys) + ")"
+
+
 MAKERS = [m_sig_unknown, m_sig_unknown_multi, m_sig_legacy_absent, m_sig_dup_key, m_tsr_unknown, m_tsr_known_all, m_tsr_digest_mismatch,
           m_ledger_unknown, m_ledger_unknown_all, m_ledger_unknown_in_data, m_ledger_unknown_no_rehash, m_ledger_anchor_fields_top_level,
-          m_ledger_dup_key, m_pack_body_unknown]
+          m_ledger_dup_key, m_pack_body_unknown, m_ledger_core_missing, m_ledger_core_bad_type]
 
 
 # ---------------------------------------------------------------- the verifiers of a tree

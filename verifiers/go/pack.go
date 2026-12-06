@@ -251,9 +251,47 @@ func objectOf(raw []byte) (*Object, error) {
 // ledgerEntries verifies the strict chain (LF lines, blank = space/tab/CR, strict JSON, sequential idx,
 // content → self_hash → prev link) and returns the parsed entries when the chain holds.
 func ledgerEntries(path string) ([]*Object, bool) {
+	out, ok, _ := ledgerEntriesWhy(path)
+	return out, ok
+}
+
+// coreProblem: "" when the entry has every core field and ts / data have their JSON types (string, object); else
+// "missing_field:<keys>" and/or "bad_type:<keys>" (code-point order, joined by ","; both joined by "; ") — 0.15.0, the rule
+// of SPEC_EVIDENCE_FORMAT v0.17 §2.1 and of ledger.core_problem. A null core field is present (and null ts/data is bad_type).
+func coreProblem(e *Object) string {
+	var missing, wrong []string
+	for _, k := range []string{"data", "idx", "prev_hash", "self_hash", "ts"} {
+		if _, has := e.Vals[k]; !has {
+			missing = append(missing, k)
+		}
+	}
+	if v, has := e.Vals["data"]; has {
+		if _, isObj := v.(*Object); !isObj {
+			wrong = append(wrong, "data")
+		}
+	}
+	if v, has := e.Vals["ts"]; has {
+		if _, isStr := v.(string); !isStr {
+			wrong = append(wrong, "ts")
+		}
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "missing_field:"+strings.Join(missing, ","))
+	}
+	if len(wrong) > 0 {
+		parts = append(parts, "bad_type:"+strings.Join(wrong, ","))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// ledgerEntriesWhy: ledgerEntries plus the coreProblem of the FIRST entry that breaks the chain ("" when that entry breaks
+// it for another reason), the reference's verify_text_reason.
+func ledgerEntriesWhy(path string) ([]*Object, bool, string) {
+	why := ""
 	data, err := readInput(path) // bounded, non-blocking, regular file only
 	if err != nil {
-		return nil, false
+		return nil, false, why
 	}
 	prev, n, ok := Genesis, 0, true
 	var out []*Object
@@ -293,8 +331,10 @@ func ledgerEntries(path string) ([]*Object, bool) {
 		ph, _ := str(e, "prev_hash")
 		p, perr := Canonical(without(e, "self_hash"))
 		sum := sha256Hex(p)
-		if perr != nil || idx.String() != fmt.Sprint(n) || ph != prev || sh != sum {
+		cp := coreProblem(e)
+		if cp != "" || perr != nil || idx.String() != fmt.Sprint(n) || ph != prev || sh != sum {
 			ok = false
+			why = cp // the first breaking entry: the loop stops at the next line
 		}
 		if sh != "" { // a missing self_hash keeps prev here (Python/Node/Java set ""); only reachable after ok is already false, so no verdict differs (r12)
 			prev = sh
@@ -303,9 +343,9 @@ func ledgerEntries(path string) ([]*Object, bool) {
 		n++
 	}
 	if !ok {
-		return nil, false
+		return nil, false, why
 	}
-	return out, ok
+	return out, ok, why
 }
 
 func anchors(e *Object, digest string) bool {
@@ -468,8 +508,11 @@ func verifyPack(rp *Receipt, packPath, ledgerPath, trustStore, expectedPQ string
 	ledgerOK := false
 	if lp == "" {
 		add("ledger-chain", "SKIP", "no ledger beside pack")
-	} else if entries, ok := ledgerEntries(lp); !ok {
-		add("ledger-chain", "FAIL", lp+": broken chain")
+	} else if entries, ok, why := ledgerEntriesWhy(lp); !ok {
+		if why != "" { // 0.15.0: a missing core field or ts/data of another type, named as in the reference
+			why = " (" + why + ")"
+		}
+		add("ledger-chain", "FAIL", lp+": broken chain"+why)
 	} else if len(entries) == 0 {
 		add("ledger-chain", "FAIL", lp+": ledger empty — nothing anchored")
 	} else if n, first, keys := ledgerUnknown(entries); n != 0 { // closed entry schema (2026-10-10): named, never silent

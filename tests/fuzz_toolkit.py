@@ -646,7 +646,7 @@ def _ignore_require_signed():
 ABLATIONS = {
     "signature": lambda: setattr(verifier, "verify_signature", lambda pk, sig, msg: True),
     "pack-sha3": lambda: setattr(verifier, "sha3", lambda obj, from_text=False: _ORIGINAL["digest"]),
-    "ledger-chain": lambda: setattr(verifier, "verify_text", lambda text: (True, [])),
+    "ledger-chain": lambda: setattr(verifier, "verify_text_reason", lambda text: (True, [], "")),   # 0.15.0: was verify_text
     "strict-json": lambda: setattr(verifier, "loads_strict", json.loads),
     "sig-alg-canonical": lambda: setattr(verifier, "_fold_alg", lambda s: s),   # 0.9.1: a variant of "ed25519" is just "unknown" → SKIP
     "require-signed": _ignore_require_signed,                                    # the requirement silently dropped

@@ -302,10 +302,26 @@ const withoutKey = (o, k) => Object.fromEntries(Object.entries(o).filter(([key])
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });   // strict: one invalid byte is unreadable, never U+FFFD
 const readText = (path) => UTF8.decode(readInput(path));
 
+// 0.15.0, the rule of SPEC_EVIDENCE_FORMAT v0.17 §2.1 and of ledger.core_problem: "" when the entry has every core field and
+// ts / data have their JSON types (string, object); else "missing_field:<keys>" and/or "bad_type:<keys>" (code-point order,
+// joined by ","; both joined by "; "). A null core field is present (and null ts/data is bad_type).
+function coreProblem(e) {
+  const has = (k) => Object.prototype.hasOwnProperty.call(e, k);
+  const missing = ["data", "idx", "prev_hash", "self_hash", "ts"].filter((k) => !has(k));
+  const wrong = [];
+  if (has("data") && (e.data === null || typeof e.data !== "object" || Array.isArray(e.data))) wrong.push("data");
+  if (has("ts") && typeof e.ts !== "string") wrong.push("ts");
+  const parts = [];
+  if (missing.length) parts.push("missing_field:" + missing.join(","));
+  if (wrong.length) parts.push("bad_type:" + wrong.join(","));
+  return parts.join("; ");
+}
+
+// why: the coreProblem of the FIRST entry that breaks the chain ("" when it breaks it for another reason)
 function ledgerEntries(path) {
-  const out = []; let ok = true, prev = "0".repeat(64), n = 0;
+  const out = []; let ok = true, prev = "0".repeat(64), n = 0, why = "";
   let ledgerText;   // a missing / unreadable / oversized / non-UTF-8 file is a broken ledger, never an uncaught ENOENT (0.8.3 review)
-  try { ledgerText = readText(path); } catch { return { ok: false, entries: [] }; }   // bounded, non-blocking, regular file only (readInput)
+  try { ledgerText = readText(path); } catch { return { ok: false, entries: [], why }; }   // bounded, non-blocking, regular file only (readInput)
   // one line at a time: split("\n") built every line first (64 MiB of empty lines → ~1 GB, measured 26/09/2026)
   for (let start = 0, more = true; more;) {
     const end = ledgerText.indexOf("\n", start);
@@ -317,11 +333,12 @@ function ledgerEntries(path) {
     let e; try { e = parseStrict(ln); if (!e || typeof e !== "object" || Array.isArray(e)) throw new Error("x"); } catch { ok = false; n++; continue; }
     const sh = e.self_hash, ph = e.prev_hash;
     let sum = null; try { sum = canonHash("sha256", withoutKey(e, "self_hash")); } catch { sum = null; }
-    if (typeof e.idx === "boolean" || e.idx !== n || ph !== prev || typeof sh !== "string" || sh !== sum) ok = false;
+    const cp = coreProblem(e);
+    if (cp || typeof e.idx === "boolean" || e.idx !== n || ph !== prev || typeof sh !== "string" || sh !== sum) { ok = false; why = cp; }   // the loop stops at the next line
     if (typeof sh === "string") prev = sh;
     out.push(e); n++;
   }
-  return { ok, entries: ok ? out : [] };
+  return { ok, entries: ok ? out : [], why };
 }
 const anchors = (e, digest) => e.anchored_pack_sha3 === digest || (e.data && typeof e.data === "object" && e.data.anchored_pack_sha3 === digest);
 
@@ -377,8 +394,8 @@ function verifyPackIn(layers, packPath, { ledger = "", trustStore = "", expectPQ
   let lp = ledger; if (!lp && existsSync(sidecar(packPath, ".ledger.jsonl"))) lp = sidecar(packPath, ".ledger.jsonl");
   let ledgerOK = false;
   if (!lp) add("ledger-chain", "SKIP", "no ledger beside pack");
-  else { const { ok, entries } = ledgerEntries(lp);
-    if (!ok) add("ledger-chain", "FAIL", lp + ": broken chain");
+  else { const { ok, entries, why } = ledgerEntries(lp);
+    if (!ok) add("ledger-chain", "FAIL", lp + ": broken chain" + (why ? " (" + why + ")" : ""));   // 0.15.0: named as in the reference
     else if (!entries.length) add("ledger-chain", "FAIL", lp + ": ledger empty — nothing anchored");
     else if (ledgerUnknown(lp, entries) !== null) add("ledger-chain", "FAIL", ledgerUnknown(lp, entries));   // closed entry schema (2026-10-10): named, never silent
     else if (declared && entries.some((e) => anchors(e, declared))) { add("ledger-chain", "PASS", lp + ": pack_sha3 recorded"); ledgerOK = true; }

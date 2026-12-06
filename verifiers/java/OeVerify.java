@@ -391,8 +391,23 @@ public class OeVerify {
     static String sidecar(String pack, String suffix) { return pack.endsWith(".json") ? pack.substring(0, pack.length() - 5) + suffix : pack + suffix; }
 
     // ───────────────────────── strict ledger chain (the cryptovalid profile; self_hash is the only attestation key here) ─────────────────────────
-    static List<Obj> ledgerEntries(String path, boolean[] ok) throws Exception {
-        List<Obj> out = new ArrayList<>(); ok[0] = true;
+    /** "" when the entry has every core field and ts / data have their JSON types (string, object); else
+     *  "missing_field:<keys>" and/or "bad_type:<keys>" (code-point order, joined by ","; both joined by "; "). 0.15.0, the rule of
+     *  SPEC_EVIDENCE_FORMAT v0.17 §2.1 and of ledger.core_problem. A null core field is present (and null ts/data is bad_type). */
+    static String coreProblem(Obj e) {
+        List<String> missing = new ArrayList<>(), wrong = new ArrayList<>();
+        for (String k : new String[]{"data", "idx", "prev_hash", "self_hash", "ts"}) if (!e.vals.containsKey(k)) missing.add(k);
+        if (e.vals.containsKey("data") && !(e.vals.get("data") instanceof Obj)) wrong.add("data");
+        if (e.vals.containsKey("ts") && !(e.vals.get("ts") instanceof String)) wrong.add("ts");
+        List<String> parts = new ArrayList<>();
+        if (!missing.isEmpty()) parts.add("missing_field:" + String.join(",", missing));
+        if (!wrong.isEmpty()) parts.add("bad_type:" + String.join(",", wrong));
+        return String.join("; ", parts);
+    }
+    static List<Obj> ledgerEntries(String path, boolean[] ok) throws Exception { return ledgerEntries(path, ok, new String[1]); }
+    /** why[0]: the coreProblem of the FIRST entry that breaks the chain ("" when it breaks it for another reason) */
+    static List<Obj> ledgerEntries(String path, boolean[] ok, String[] why) throws Exception {
+        List<Obj> out = new ArrayList<>(); ok[0] = true; why[0] = "";
         String prev = GENESIS; int n = 0;
         byte[] all; try { all = readInput(path); requireUtf8(all); } catch (Bad | IOException e) { ok[0] = false; return out; }   // bounded, regular file only; one bad byte anywhere = unreadable, as before
         {
@@ -411,7 +426,8 @@ public class OeVerify {
                 Obj e = (Obj) v;
                 Object idx = e.vals.get("idx"); String sh = str(e, "self_hash"), ph = str(e, "prev_hash");
                 String sum = canonHash("SHA-256", without(e, "self_hash"));
-                if (!(idx instanceof Num) || !((Num) idx).lexeme.equals(String.valueOf(n)) || ph == null || !ph.equals(prev) || sh == null || !sh.equals(sum)) ok[0] = false;
+                String cp = coreProblem(e);
+                if (!cp.isEmpty() || !(idx instanceof Num) || !((Num) idx).lexeme.equals(String.valueOf(n)) || ph == null || !ph.equals(prev) || sh == null || !sh.equals(sum)) { ok[0] = false; why[0] = cp; }   // the loop stops at the next line
                 if (sh != null) prev = sh;
                 out.add(e); n++;
             }
@@ -543,9 +559,9 @@ public class OeVerify {
         boolean ledgerOK = false;
         if (lp.isEmpty()) add.accept(new String[]{"ledger-chain", "SKIP"}, "no ledger beside pack");
         else {
-            boolean[] ok = new boolean[1]; List<Obj> entries;
-            try { entries = ledgerEntries(lp, ok); } catch (Exception e) { entries = new ArrayList<>(); ok[0] = false; }
-            if (!ok[0]) add.accept(new String[]{"ledger-chain", "FAIL"}, lp + ": broken chain");
+            boolean[] ok = new boolean[1]; String[] why = {""}; List<Obj> entries;
+            try { entries = ledgerEntries(lp, ok, why); } catch (Exception e) { entries = new ArrayList<>(); ok[0] = false; why[0] = ""; }
+            if (!ok[0]) add.accept(new String[]{"ledger-chain", "FAIL"}, lp + ": broken chain" + (why[0].isEmpty() ? "" : " (" + why[0] + ")"));   // 0.15.0: named as in the reference
             else if (entries.isEmpty()) add.accept(new String[]{"ledger-chain", "FAIL"}, lp + ": ledger empty — nothing anchored");
             else if (ledgerUnknown(lp, entries) != null) add.accept(new String[]{"ledger-chain", "FAIL"}, ledgerUnknown(lp, entries));   // closed entry schema (2026-10-10): named, never silent
             else { boolean anch = false; for (Obj e : entries) if (!declared.isEmpty() && anchors(e, declared)) { anch = true; break; }

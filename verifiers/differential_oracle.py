@@ -596,6 +596,28 @@ def _closed_schema_cases(d, cases, mk, idt):
     # 4. the pack's own body: a producer-written key beside the format's four is REPORTED in pack-fields (SKIP), never refused
     pb = os.path.join(d, "closed-pack-body-key.json"); P.write_pack(pb, P.build_pack("demo", {"claim": "x", KEY: 1}, SCOPE)); anchor_declared(pb, pb[:-5] + ".ledger.jsonl")
     cases["closed-pack-body-key-reported"] = (pb, [], None); EXPECT["closed-pack-body-key-reported"] = "PASS"; COMPARE_LAYERS["closed-pack-body-key-reported"] = ("pack-fields",)
+    # 5. 0.15.0 (SPEC_EVIDENCE_FORMAT v0.17 §2.1, cryptovalid-opencore 0.30.0): every core field present, ts a string, data an
+    #    object; hashes recomputed over what is left. Measured on 0.14.2 (09cd428): the four said PASS on every one of these.
+    #    The (status, detail) of ledger-chain names the reason in the four; ts null / data {} are the edges (null is bad_type).
+    def with_entry(edit):   # a data entry BEFORE the anchor (the anchor keeps its data), idx renumbered, then rechained
+        def fn(es):
+            e = {"idx": 0, "ts": "2026-12-06T08:00:00Z", "data": {"n": 0}, "prev_hash": "0" * 64}; edit(e); es.insert(0, e)
+            for i, x in enumerate(es):
+                x["idx"] = i
+        return fn
+    for nm, edit, want in (("core-missing-ts", lambda e: e.pop("ts"), "FAIL"),
+                           ("core-missing-data", lambda e: e.pop("data"), "FAIL"),
+                           ("core-missing-data-ts", lambda e: (e.pop("data"), e.pop("ts")), "FAIL"),
+                           ("core-bad-type-data-list", lambda e: e.__setitem__("data", [1]), "FAIL"),
+                           ("core-bad-type-data-null", lambda e: e.__setitem__("data", None), "FAIL"),
+                           ("core-bad-type-data-string", lambda e: e.__setitem__("data", "x"), "FAIL"),
+                           ("core-bad-type-ts-number", lambda e: e.__setitem__("ts", 1765008000), "FAIL"),
+                           ("core-bad-type-ts-null", lambda e: e.__setitem__("ts", None), "FAIL"),
+                           ("core-bad-type-ts-object", lambda e: e.__setitem__("ts", {}), "FAIL"),
+                           ("core-missing-ts-bad-data", lambda e: (e.pop("ts"), e.__setitem__("data", True)), "FAIL"),
+                           ("core-ts-empty-data-empty", lambda e: e.update(ts="", data={}), "PASS")):   # positive control: types right
+        p = signed_anchored(nm); rechain(p[:-5] + ".ledger.jsonl", with_entry(edit))
+        cases[nm] = (p, [], None); EXPECT[nm] = want; COMPARE_LAYERS[nm] = ("ledger-chain",)
 
 
 EXIT_OF = {"PASS": 0, "FAIL": 1, "NOT_ASSESSED": 77}

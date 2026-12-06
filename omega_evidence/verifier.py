@@ -59,7 +59,7 @@ from typing import Any, Dict, List, Optional
 import hashlib
 from .canonical import sha3, sha256_bytes
 from .pack import _honest_scope_declares_limit
-from .ledger import entries_text, loads_strict, read_input, verify_text
+from .ledger import entries_text, loads_strict, read_input, verify_text_reason
 from .signing import verify_pq_alg, verify_signature
 from .trust import TrustRegistry
 
@@ -164,12 +164,12 @@ def _check_ledger(path: str, ledger_path: Optional[str], layers: List, pack: Opt
         # ONE bounded, non-blocking read of a regular file (25/09/2026: a FIFO blocked, /dev/zero exhausted memory); a
         # non-UTF-8 byte, a non-object line or an unreadable file is a FAIL verdict, never a traceback (probe 21/09/2026)
         text = read_input(lp).decode("utf-8")
-        ok, bad = verify_text(text)
+        ok, bad, why = verify_text_reason(text)
     except (ValueError, OSError, RecursionError) as e:
         layers.append(_layer("ledger-chain", "FAIL", f"{lp}: unreadable ledger ({type(e).__name__}: {str(e)[:120]})"))
         return False
-    if not ok:
-        layers.append(_layer("ledger-chain", "FAIL", f"{lp}: broken chain"))
+    if not ok:   # 0.15.0: a first broken entry that lacks a core field or has ts/data of another type is named (the four)
+        layers.append(_layer("ledger-chain", "FAIL", f"{lp}: broken chain" + (f" ({why})" if why else "")))
         return False
     # A valid chain is not enough: the pack must actually be RECORDED in the ledger.
     # An empty or unrelated ledger must NOT anchor a fabricated pack.

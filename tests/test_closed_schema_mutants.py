@@ -56,6 +56,22 @@ class TestClosedSchemaMutants(unittest.TestCase):
         self.assertGreater(s["silent_pass_on_expected_fail"]["js"], 0, s)
         self.assertEqual(s["silent_pass_on_expected_fail"]["python"], 0, s)
 
+    def test_bench_can_fail_lax_js_copy_without_the_core_field_rule(self):
+        # 0.15.0: the same control for the core-field rule — a Node copy that never computes coreProblem must be caught
+        with open(JS, encoding="utf-8") as f:
+            src = f.read()
+        lax = src.replace("const cp = coreProblem(e);", 'const cp = "";', 1)
+        self.assertNotEqual(lax, src, "the core-field rule to switch off was not found: the control is void")
+        lax_path = os.path.join(ROOT, "verifiers", "js", "lax_core_tmp_oeverify.mjs")
+        with open(lax_path, "w", encoding="utf-8") as f:
+            f.write(lax)
+        self.addCleanup(lambda: os.path.exists(lax_path) and os.remove(lax_path))
+        rc, s, tail = self._run("--only", "python,js", "--js", lax_path)
+        self.assertEqual(rc, 1, tail)
+        self.assertGreater(s["silent_pass_on_expected_fail"]["js"], 0, s)
+        self.assertGreater(sum(s["per_class"].get(k, {}).get("n", 0) for k in ("ledger_core_missing", "ledger_core_bad_type")), 0, s)
+        self.assertEqual(s["silent_pass_on_expected_fail"]["python"], 0, s)
+
     def test_bench_lists_match_the_reference_lists(self):
         sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "verifiers"))
         from omega_evidence import verifier as V   # noqa: E402

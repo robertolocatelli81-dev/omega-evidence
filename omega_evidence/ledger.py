@@ -351,6 +351,9 @@ class Ledger:
                     raise ValueError("ledger line is not a JSON object")
             except (ValueError, RecursionError) as e:
                 raise RuntimeError(f"ledger corrotto alla riga {i + 1}: {e}") from e
+            why = core_problem(entry)   # 0.15.0: what verify_text refuses is never continued
+            if why:
+                raise RuntimeError(f"ledger corrotto alla riga {i + 1}: {why}")
             if entry.get("prev_hash") != prev or entry.get("self_hash") != _hash_entry(entry):
                 raise RuntimeError(f"ledger corrotto alla riga {i + 1}: catena rotta")
             prev = entry["self_hash"]
@@ -374,6 +377,8 @@ class Ledger:
         self._size = size
 
     def append(self, data: Dict) -> Dict:
+        if not isinstance(data, dict):   # 0.15.0: `data` is a JSON object (SPEC v0.17 §2.1 bad_type:data), refused at write time
+            raise ValueError(f"ledger data must be a JSON object, not {type(data).__name__}")
         _check_portable(data)   # 0.7.0: what cannot be verified byte-for-byte elsewhere is refused at write time
         with self._lock:
             if self.durability == "sync":
@@ -506,15 +511,43 @@ BAD_KEPT = 1000     # at most this many bad line numbers are reported, and the r
                     # get at most BAD_KEPT numbers; agent.verify() says so with bad_entries_truncated.
 
 
+CORE_FIELDS = ("data", "idx", "prev_hash", "self_hash", "ts")   # code-point order, the order of the reason
+
+
+def core_problem(e: Dict) -> str:
+    """"" when the entry has every core field and `ts` / `data` have their JSON types; else `missing_field:<keys>` and/or
+    `bad_type:<keys>` (keys in code-point order, joined by ","; both joined by "; "). 0.15.0, the rule of SPEC_EVIDENCE_FORMAT
+    v0.17 §2.1 (cryptovalid-opencore 0.30.0): measured on 0.14.2, an entry without `ts` or `data`, or with `data` a list,
+    its self_hash recomputed, verified PASS. A `null` core field is present, not missing (and `ts`/`data` null is bad_type)."""
+    missing = [k for k in CORE_FIELDS if k not in e]
+    wrong = [k for k, t in (("data", dict), ("ts", str)) if k in e and not isinstance(e[k], t)]
+    out = []
+    if missing:
+        out.append("missing_field:" + ",".join(missing))
+    if wrong:
+        out.append("bad_type:" + ",".join(wrong))
+    return "; ".join(out)
+
+
 def verify_text(text: str) -> Tuple[bool, List[int]]:
     """Ledger.verify() over a text already read — the verifier reads each file once, through read_input()."""
+    ok, bad, _ = verify_text_reason(text)
+    return ok, bad
+
+
+def verify_text_reason(text: str) -> Tuple[bool, List[int], str]:
+    """verify_text() plus the core-field reason (core_problem) of the FIRST entry that breaks the chain, "" when that entry
+    breaks it for another reason (hash, link, idx, not JSON). The four verifiers name the same first entry."""
     bad: List[int] = []
     broken = False
     prev = GENESIS
     n = 0
+    first_reason: List[str] = []
 
-    def mark(i: int) -> None:
+    def mark(i: int, why: str = "") -> None:
         nonlocal broken
+        if not broken:
+            first_reason.append(why)
         broken = True
         if len(bad) < BAD_KEPT:
             bad.append(i)
@@ -533,12 +566,13 @@ def verify_text(text: str) -> Tuple[bool, List[int]]:
             continue
         idx = e.get("idx")
         sh = e.get("self_hash")
-        if (isinstance(idx, bool) or idx != n or e.get("prev_hash") != prev
+        why = core_problem(e)
+        if (why or isinstance(idx, bool) or idx != n or e.get("prev_hash") != prev
                 or not isinstance(sh, str) or sh != _hash_entry(e)):
-            mark(i)
+            mark(i, why)
         prev = sh if isinstance(sh, str) else prev
         n += 1
-    return (not broken), bad
+    return (not broken), bad, (first_reason[0] if first_reason else "")
 
 
 def entries_text(text: str) -> List[Dict]:
