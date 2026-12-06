@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.14.2
+pip install omega-evidence==0.15.0
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.14.2
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.15.0
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -453,6 +453,39 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 `drop_pq=True`. Without `cryptography` ≥ 48 (ML-DSA on the OpenSSL 3.5 wheels since 48.0.0; the backend is
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
+
+### 0.15.0 — every core field of a ledger entry is present, with its type (6 December 2026)
+
+Not additive: a ledger that verified with 0.14.2 can now fail. Measured on 2026-12-06 on 0.14.2 (09cd428) with a pack
+built by this toolkit and a ledger of two entries whose first entry was changed and every hash recomputed: an entry
+without `ts`, without `data`, without both, with `data` a list, with `ts` a number or `null` verified PASS (exit 0) in the
+four verifiers (Python, Go, Java, Node); the same ledger with one changed byte was FAIL (the positive control).
+
+- Every entry carries the five core fields `idx`, `ts`, `data`, `prev_hash`, `self_hash`; `ts` is a JSON string and `data`
+  a JSON object. Otherwise the chain is broken, and when the first entry that breaks it does so for this reason the
+  `ledger-chain` detail names it: `<ledger>: broken chain (missing_field:<keys>)`, `(bad_type:<keys>)`, or both joined by
+  `; `, keys in code-point order joined by `,`. A field present with the value `null` is present, not missing; `ts` or
+  `data` `null` is `bad_type`. The content of `ts` is not checked. The same rule as SPEC_EVIDENCE_FORMAT v0.17 §2.1 of
+  cryptovalid-opencore 0.30.0; written here, no code taken from it.
+- Where it applies: `verify_pack` and the CLI, `Ledger.verify()` and `agent.verify()`, the trust store, and `Ledger()`
+  opening such a file (it raises instead of appending to a chain the verifier refuses). `Ledger.append` refuses a `data`
+  that is not an object (`ValueError`). `ledger.verify_text_reason()` returns the reason beside the verdict.
+- Go, Java and Node give the same verdict and the same detail text.
+- The contact section no longer carries a personal e-mail address: security reports go through GitHub's private
+  "Report a vulnerability" (enabled on this repository, read through the GitHub API on 2026-12-06), the rest through
+  Discussions or an issue.
+- `tests/test_toolkit.py`: the Merkle comparison with cryptovalid-opencore used to read a private local path that no CI
+  runner has, so in CI it never ran. It now imports the published package (`cryptovalid_merkle`, installed from the index in
+  the `cryptovalid-interop` job, where `OE_REQUIRE_CRYPTOVALID=1` makes a missing package a failure); elsewhere it skips and
+  says so, and the vendored vectors keep the comparison. The same job now checks that cryptovalid-opencore refuses the
+  ledgers without `ts` or `data` or with `data` a list.
+
+Tests: `tests/test_missing_core_field_20261206.py` (9 tests: every non-empty subset of the five fields removed at every
+position of chains of one and three entries, LF and CRLF, 248 ledgers; every wrong JSON type of `ts` and `data`; `null`;
+duplicate, escaped, reordered, look-alike and unknown keys; the reader, the trust store, the writer and the pack verifier;
+red on 0.14.2: 2 failures and 7 errors); `verifiers/differential_oracle.py` has 11 `core-*` cases with the `ledger-chain`
+(status, detail) compared in the four; `verifiers/closed_schema_mutants.py` has two generative classes for the rule, and
+`tests/test_closed_schema_mutants.py` shows the bench goes red on a Node copy without it.
 
 ### 0.14.2 — a TSA rejection is never anchored (6 December 2026)
 
