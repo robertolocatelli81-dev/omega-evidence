@@ -235,3 +235,28 @@ jobs:
           if cryptovalid-verify ledger oe_tampered.jsonl > /dev/null; then
             echo "::error::cryptovalid accepted a tampered omega-evidence ledger"; exit 1; fi
           echo "omega-evidence ledger: accepted intact, refused tampered, by cryptovalid-opencore $(python -c 'import importlib.metadata as m; print(m.version("cryptovalid-opencore"))')"
+      - name: "An entry without ts or data, or with data not an object (hashes recomputed), is refused by both (0.15.0)"
+        run: |
+          set -e
+          python - <<'PY'
+          import json
+          from omega_evidence.ledger import _hash_entry, verify_text
+          for name, drop, extra in (("no_ts", "ts", {}), ("no_data", "data", {}), ("data_list", None, {"data": [1]})):
+              out, prev = [], "0" * 64
+              for i in range(3):
+                  e = {"idx": i, "ts": "2026-12-06T08:00:0%dZ" % i, "data": {"n": i}, "prev_hash": prev}
+                  if i == 1:
+                      e.pop(drop, None); e.update(extra)
+                  e["self_hash"] = prev = _hash_entry(e)
+                  out.append(json.dumps(e))
+              t = "\n".join(out) + "\n"
+              assert not verify_text(t)[0], name
+              open(name + ".jsonl", "w").write(t)
+          PY
+          for f in no_ts no_data data_list; do
+            if cryptovalid-verify ledger "$f.jsonl" > /dev/null; then
+              echo "::error::cryptovalid accepted $f.jsonl"; exit 1; fi
+          done
+          echo "missing ts / data and a non-object data: refused by omega-evidence and by cryptovalid-opencore"
+      - name: "Merkle (RFC 6962) against the published cryptovalid_merkle: a missing package is a FAIL here, not a skip"
+        run: OE_REQUIRE_CRYPTOVALID=1 python tests/test_toolkit.py -v TestAAT04.test_merkle_against_public_cryptovalid

@@ -2042,24 +2042,7 @@ class TestAAT04(unittest.TestCase):
                 self.assertEqual(aat.merkle_root(leaves).hex(), t["root"], n)
                 for i in range(n):
                     self.assertEqual([st["hash"] for st in aat.audit_path(leaves, i)], t["paths"][i], (n, i))
-            import importlib.util, sys as _sys
-            cv = os.path.join(os.path.expanduser("~"), "omega", "omega_package", "opencore", "cryptovalid_merkle.py")
-            if os.path.exists(cv):
-                spec = importlib.util.spec_from_file_location("cryptovalid_merkle", cv); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-                self.assertTrue(hasattr(m, "mth") and hasattr(m, "inclusion_proof"))
-                for n in range(1, 21):
-                    datas = [bytes([i]) * 3 for i in range(n)]
-                    leaves = [hashlib.sha256(b"\x00" + d).digest() for d in datas]
-                    self.assertEqual(aat.merkle_root(leaves).hex(), m.mth(datas).hex(), n)                 # RFC 6962 MTH
-                    for i in range(n):
-                        self.assertEqual([st["hash"] for st in aat.audit_path(leaves, i)], [h.hex() for h in m.inclusion_proof(i, datas)], (n, i))
-                        self.assertEqual(aat.root_from_path(leaves[i], aat.audit_path(leaves, i)), aat.merkle_root(leaves))
-                    # the draft's wording ("odd last node promoted unchanged") gives the same root as RFC 6962's MTH
-                    level = list(leaves)
-                    while len(level) > 1:
-                        level = [aat._node(level[j], level[j + 1]) if j + 1 < len(level) else level[j] for j in range(0, len(level), 2)]
-                    self.assertEqual(level[0], aat.merkle_root(leaves), n)
-            # (no live cryptovalid on this host: the vendored vectors above already carried the comparison)
+            # the live comparison is test_merkle_against_public_cryptovalid: the PUBLISHED cryptovalid-opencore, never a local tree
             bad = json.loads(json.dumps(recs)); bad[2]["batch"]["inclusion_proof"][0]["hash"] = "0" * 64
             self.assertFalse(aat.verify_epochs(bad, [anchor])["ok"])
             dupidx = json.loads(json.dumps(recs)); dupidx[2]["batch"]["leaf_index"] = 1
@@ -2075,6 +2058,33 @@ class TestAAT04(unittest.TestCase):
             self.assertEqual(csv_text.count("\r\n"), 6)
             with self.assertRaises(ValueError):
                 aat.from_jsonl('{"a":1}\n[1,2]\n')
+
+    def test_merkle_against_public_cryptovalid(self):
+        """RFC 6962 roots and audit paths against the PUBLISHED cryptovalid-opencore (PyPI, module cryptovalid_merkle). The CI
+        job cryptovalid-interop installs it and sets OE_REQUIRE_CRYPTOVALID=1: there a missing package is a FAIL, never a
+        skip. Until 0.14.2 this comparison read a private local path that no CI runner has, so it never ran in CI."""
+        import importlib.util
+        if importlib.util.find_spec("cryptovalid_merkle") is None:
+            if os.environ.get("OE_REQUIRE_CRYPTOVALID") == "1":
+                self.fail("OE_REQUIRE_CRYPTOVALID=1 but cryptovalid-opencore (module cryptovalid_merkle) is not installed")
+            self.skipTest("cryptovalid-opencore not installed; the vendored vectors in test_merkle_epochs_against_cryptovalid_and_exports carry the comparison")
+        import cryptovalid_merkle as m
+        from omega_evidence.interop import aat
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "rfc6962_cryptovalid_vectors.json"), encoding="utf-8") as f:
+            vec = json.load(f)
+        for n in range(1, 21):
+            datas = [bytes([i]) * 3 for i in range(n)]
+            leaves = [hashlib.sha256(b"\x00" + d).digest() for d in datas]
+            self.assertEqual(aat.merkle_root(leaves).hex(), m.mth(datas).hex(), n)                 # RFC 6962 MTH
+            self.assertEqual(m.mth(datas).hex(), vec["trees"][n - 1]["root"], n)                   # the vendored vectors still hold
+            for i in range(n):
+                self.assertEqual([st["hash"] for st in aat.audit_path(leaves, i)], [h.hex() for h in m.inclusion_proof(i, datas)], (n, i))
+                self.assertEqual(aat.root_from_path(leaves[i], aat.audit_path(leaves, i)), aat.merkle_root(leaves))
+            # the draft's wording ("odd last node promoted unchanged") gives the same root as RFC 6962's MTH
+            level = list(leaves)
+            while len(level) > 1:
+                level = [aat._node(level[j], level[j + 1]) if j + 1 < len(level) else level[j] for j in range(0, len(level), 2)]
+            self.assertEqual(level[0], aat.merkle_root(leaves), n)
 
 
 class TestMlDsaHybrid(unittest.TestCase):
