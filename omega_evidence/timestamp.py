@@ -84,10 +84,18 @@ _MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun",
 _GEN_TIME = re.compile(r"\ATime stamp: ([A-Z][a-z]{2}) {1,2}(\d{1,2}) (\d\d):(\d\d):(\d\d)(?:\.\d+)? (\d{4}) GMT\Z", re.ASCII)
 
 
+def _lf_lines(text: str) -> List[str]:
+    """The lines openssl itself wrote: cut at LF only. str.splitlines() also cuts at U+0085, U+2028 and U+2029, and
+    openssl prints a free-text character U+0080..U+00FF as one raw byte: the characters U+00C2 U+0085 came out as the
+    bytes C2 85, which read as UTF-8 are U+0085 (measured 6/12/2026 on f5413e8: a genuine token for ANOTHER digest under
+    a granted reply with such a free text was `anchored: True`). The free text of a granted reply holds no LF."""
+    return text.split("\n")
+
+
 def _gen_time_from_text(text: str) -> Optional[int]:
     """genTime (whole seconds since the epoch, fraction dropped) from `openssl ts -reply -text`; None when the reply
     holds no single line of that exact form."""
-    hits = [m for m in (_GEN_TIME.match(ln) for ln in text.splitlines()) if m]
+    hits = [m for m in (_GEN_TIME.match(ln) for ln in _lf_lines(text)) if m]
     if len(hits) != 1 or hits[0].group(1) not in _MONTHS:
         return None
     mon, day, hh, mm, ss, year = hits[0].group(1), *(int(x) for x in hits[0].groups()[1:])
@@ -132,22 +140,24 @@ _HEXDUMP_ROW = re.compile(r"    [0-9a-f]{4} - ((?:[0-9a-f]{2}[ -]){0,15}[0-9a-f]
 def _reply_facts(exe: str, tsr_path: str, timeout: int, run=subprocess.run):
     """(granted, imprint_hex) of an RFC 3161 reply: what the reply CLAIMS, not proof that a real TSA issued it (that needs
     `ts -verify` with a trust anchor). The status is read from the DER (`_tsa_keyid.status_granted`); the imprint from
-    `openssl ts -reply -text` only on a granted reply, whose free text then holds no line break, so the one line
-    "Message data:" is openssl's own (review of 4/12/2026: a rejection's free text wrote both)."""
+    `openssl ts -reply -text` only on a granted reply, whose free text then holds no line feed, and the text is cut at
+    line feeds only (`_lf_lines`), so the first line "Message data:" is openssl's own (review of 4/12/2026: a rejection's
+    free text wrote both)."""
     with open(tsr_path, "rb") as fh:
         raw = fh.read(TSA_REPLY_MAX_BYTES + 1)
     if len(raw) > TSA_REPLY_MAX_BYTES or not _tsa_keyid.status_granted(raw):
         return False, ""
     # UTF-8 with replacement, never the system's encoding: openssl prints a free-text character U+0080..U+00FF as ONE raw
     # byte, so under UTF-8 "é" raised UnicodeDecodeError on a genuine token, and under ISO-8859-1 the byte 0x85 became
-    # U+0085, a line break for splitlines(): the free text of a granted reply wrote its own "Message data:" again
+    # U+0085, a line break for splitlines(): the free text of a granted reply wrote its own "Message data:" again.
+    # The decoding alone did not close it (6/12/2026, see _lf_lines): the lines are cut at LF only
     r = run(  # nosec B603 - decode only, fixed args, no shell
         [exe, "ts", "-reply", "-in", tsr_path, "-text"],   # classe-ok: C18 granted by the DER, just above
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     text = (r.stdout or "") if r.returncode == 0 else ""   # granted is the DER's word; openssl failing leaves no imprint
     # «    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......»: only these rows, consecutive, right
     # after the one line "Message data:"; the first other line ends the block
-    lines, hexbytes = text.splitlines(), []
+    lines, hexbytes = _lf_lines(text), []
     start = lines.index("Message data:") + 1 if "Message data:" in lines else len(lines)
     for ln in lines[start:]:
         m = _HEXDUMP_ROW.match(ln)

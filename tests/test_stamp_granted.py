@@ -150,6 +150,14 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
                            " ".join("%02x" % x for x in d[o + 8:o + 16])) for o in (0, 16))
             return _around(cls._reply(cls._query(hashlib.sha256(b"other").hexdigest())), 0,
                            ("x\u0085Message data:\u0085" + rows).encode())
+        if cls.mode.startswith("other-digest-text-utf8-"):   # hostile (6/12/2026): the same, with characters U+0080..U+00FF
+            # that openssl prints as raw bytes which TOGETHER are the UTF-8 of a line break of str.splitlines()
+            d = q[q.find(b"\x04\x20") + 2:][:32]
+            nl = {"nel": "\u00c2\u0085", "ls": "\u00e2\u0080\u00a8", "ps": "\u00e2\u0080\u00a9"}[cls.mode.split("-")[5]]
+            rows = "".join("    %04x - %s-%s   ................%s" % (o, " ".join("%02x" % x for x in d[o:o + 8]),
+                           " ".join("%02x" % x for x in d[o + 8:o + 16]), nl) for o in (0, 16))
+            return _around(cls._reply(cls._query(hashlib.sha256(b"other").hexdigest())),
+                           int(cls.mode.split("-")[4]), ("x" + nl + "Message data:" + nl + rows).encode())
         if cls.mode == "granted-with-mods":                 # status 1: a token is legitimately present (RFC 3161 §2.4.2)
             r = cls._reply(q)
             i = r.find(b"\x02\x01\x00")
@@ -215,6 +223,17 @@ class TestStampOnlyGrantedTokenForThisDigest(unittest.TestCase):
         self.assertIs(self._stamp("other-digest-text-with-nel")["anchored"], False)
         v = T.verify(base64.b64encode(self._answer(self._query(x))).decode(), x, ca_file=ca)
         self.assertEqual((v["verified"], v["granted"], v["imprint_ok"]), (False, True, False), v)
+
+    def test_free_text_whose_bytes_are_the_utf8_of_a_line_break(self):   # review of 6/12/2026: lines are cut at LF only
+        x, ca = hashlib.sha256(b"x").hexdigest(), os.path.join(self.d, "chain.pem")
+        for mode in ("other-digest-text-utf8-0-nel", "other-digest-text-utf8-0-ls", "other-digest-text-utf8-0-ps",
+                     "other-digest-text-utf8-1-nel"):
+            with self.subTest(mode=mode):
+                r = self._stamp(mode)
+                self.assertIs(r["anchored"], False, r)
+                self.assertNotIn("tsr_b64", r)
+                v = T.verify(base64.b64encode(self._answer(self._query(x))).decode(), x, ca_file=ca)
+                self.assertEqual((v["verified"], v["granted"], v["imprint_ok"]), (False, True, False), v)
 
     def test_gen_time_of_a_rejection_is_none(self):   # its free text wrote a "Time stamp:" line; no token, so no genTime
         text = b"x\nTime stamp: Jan  1 00:00:00 2020 GMT\n"
@@ -293,6 +312,20 @@ class TestReplyFactsWithoutOpenssl(unittest.TestCase):
         self.assertEqual(self._facts(granted, "Message data:\n" + row + "\n", returncode=1)[0], (True, ""))
         self.assertEqual(self._facts(granted, "Message data:\n    0000 - e096 e8\n")[0], (True, ""))
         self.assertEqual(self._facts(bytes.fromhex("30053003020102"), "Message data:\n" + row + "\n"), ((False, ""), []))
+
+    def test_lines_are_cut_at_line_feeds_only(self):   # 6/12/2026: every other line break of str.splitlines()
+        granted = bytes.fromhex("30053003020100")
+        row = "    0000 - e0 96 e8 6e 45 da e3 f2-0c 6c 1f e0 da 9e ee c7   ...nE....l......"
+        mine = "    0000 - 00 01 02 03 04 05 06 07-08 09 0a 0b 0c 0d 0e 0f   ................"
+        for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
+            with self.subTest(sep=repr(sep)):
+                text = "Status description: x" + sep + "Message data:" + sep + mine + sep + "\nMessage data:\n" + row + "\n"
+                self.assertEqual(self._facts(granted, text)[0], (True, "e096e86e45dae3f20c6c1fe0da9eeec7"))
+                self.assertEqual(self._facts(granted, "x" + sep + "Message data:" + sep + mine + sep + "\n")[0], (True, ""))
+                forged = "x" + sep + "Time stamp: Jan  1 00:00:00 2020 GMT" + sep
+                self.assertIsNone(T._gen_time_from_text(forged + "\n"))
+                self.assertEqual(T._gen_time_from_text(forged + "\nTime stamp: Jan  2 00:00:00 2020 GMT\n"), 1577923200)
+        self.assertEqual(T._lf_lines("a\nb\x85c\n"), ["a", "b\x85c", ""])
 
     def test_bound(self):   # a reply of TSA_REPLY_MAX_BYTES is read; one byte more is not, whatever it says
         from omega_evidence import _tsa_keyid as K
