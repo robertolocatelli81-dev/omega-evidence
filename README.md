@@ -454,7 +454,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.15.0 — every core field of a ledger entry is present, with its type (6 December 2026)
+### 0.15.0 — every core field of a ledger entry is present, with its type (7 December 2026)
 
 Not additive: a ledger that verified with 0.14.2 can now fail. Measured on 2026-12-06 on 0.14.2 (09cd428) with a pack
 built by this toolkit and a ledger of two entries whose first entry was changed and every hash recomputed: an entry
@@ -471,6 +471,16 @@ four verifiers (Python, Go, Java, Node); the same ledger with one changed byte w
   opening such a file (it raises instead of appending to a chain the verifier refuses). `Ledger.append` refuses a `data`
   that is not an object (`ValueError`). `ledger.verify_text_reason()` returns the reason beside the verdict.
 - Go, Java and Node give the same verdict and the same detail text.
+- The entry is closed on every path. The four pack verifiers have named a top-level key outside the entry's list since
+  2026-10-10 (`ledger-chain`: "... a top-level field outside the closed schema ..."). Measured on 2026-12-07 on 45c6d9a:
+  the library did not — `ledger.verify_text`, and so `Ledger.verify()`, `agent.verify()` and the trust store, said True
+  for an entry with a key `x`, `tsa_token` or `signature`/`signer` (hash recomputed), and `Ledger()` opened the file and
+  appended after it. Now they refuse it (`verify_text_reason(text, closed=True)` names `unknown_field:<keys>`, before
+  `missing_field` and `bad_type`, cryptovalid's order). Two declared differences from §2.1 of cryptovalid: the anchor
+  fields `anchored_pack_sha3` and `anchored_utc` are also read at the top level of an entry (cryptovalid refuses them
+  there), and cryptovalid's optional attestation fields (`signature`, `signer`, `tsa_token`, `signature_pq`,
+  `signer_pq`) are refused here like any other key, because here `self_hash` covers every key but itself (cryptovalid
+  §3 leaves those five out of the hash).
 - The contact section no longer carries a personal e-mail address: security reports go through GitHub's private
   "Report a vulnerability" (enabled on this repository, read through the GitHub API on 2026-12-06), the rest through
   Discussions or an issue.
@@ -491,10 +501,10 @@ four verifiers (Python, Go, Java, Node); the same ledger with one changed byte w
   has Node alone). `TestDoctorSelfExamine` in `tests/test_toolkit.py` is removed: it skipped in its `setUp` on every
   run and called a `doctor` module that is not in this repository.
 
-Tests: `tests/test_missing_core_field_20261206.py` (9 tests: every non-empty subset of the five fields removed at every
+Tests: `tests/test_missing_core_field_20261206.py` (10 tests: every non-empty subset of the five fields removed at every
 position of chains of one and three entries, LF and CRLF, 248 ledgers; every wrong JSON type of `ts` and `data`; `null`;
 duplicate, escaped, reordered, look-alike and unknown keys; the reader, the trust store, the writer and the pack verifier;
-red on 0.14.2: 2 failures and 7 errors); `verifiers/differential_oracle.py` has 11 `core-*` cases with the `ledger-chain`
+red on 0.14.2: 3 failures and 7 errors); `verifiers/differential_oracle.py` has 11 `core-*` cases with the `ledger-chain`
 (status, detail) compared in the four; `verifiers/closed_schema_mutants.py` has two generative classes for the rule, and
 `tests/test_closed_schema_mutants.py` shows the bench goes red on a Node copy without it.
 

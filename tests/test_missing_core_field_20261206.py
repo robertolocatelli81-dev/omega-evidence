@@ -146,6 +146,31 @@ class TestCoreFields(unittest.TestCase):
                 lg.append(bad_data)
         lg.append({"ok": 1}); self.assertEqual(lg.verify(), (True, []))
 
+    def test_a_key_outside_the_closed_entry_breaks_the_chain_in_the_library_and_the_reader(self):
+        """NEMESIS 07/12/2026: the pack verifier named a foreign top-level key, but verify_text — Ledger.verify,
+        agent.verify, the trust store — said True, and Ledger() opened the file and appended after it (measured on 45c6d9a)."""
+        d = tempfile.mkdtemp(prefix="oe-core-"); self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        p = os.path.join(d, "l.jsonl")
+        for extra in ({"x": 1}, {"tsa_token": "AAAA"}, {"signature": "AA", "signer": "00"}, {"signature_pq": "A", "signer_pq": "B"},
+                      {"": None}, {"Data": {}}, {"z": 1, "b": 2}):
+            want = "unknown_field:" + ",".join(sorted(extra))
+            t = text(chain(extra=extra))
+            self.assertEqual(L.verify_text(t), (False, [1]), extra)
+            self.assertEqual(L.verify_text_reason(t, closed=True), (False, [1], want), extra)
+            self.assertEqual(L.verify_text_reason(t), (True, [], ""), extra)   # the pack verifier's call: it names the key itself
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(t)
+            size = os.path.getsize(p)
+            with self.assertRaisesRegex(RuntimeError, "unknown_field:"):
+                L.Ledger(p)
+            self.assertEqual(os.path.getsize(p), size)
+            with self.assertRaisesRegex(ValueError, "trust store broken"):
+                T.TrustRegistry.replay(t.encode())
+        self.assertEqual(L.verify_text_reason(text(chain(drop=("ts",), extra={"x": 1})), closed=True)[2],
+                         "unknown_field:x; missing_field:ts")     # cryptovalid's order
+        for ok_extra in ({"anchored_pack_sha3": "ab" * 32}, {"anchored_utc": "2026-12-07T00:00:00+00:00"}):   # the anchor fields
+            self.assertEqual(L.verify_text(text(chain(extra=ok_extra))), (True, []), ok_extra)
+
     def test_pack_verifier_names_the_reason(self):
         d = tempfile.mkdtemp(prefix="oe-core-"); self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         for drop, extra, want in ((("ts",), {}, "missing_field:ts"), (("data",), {}, "missing_field:data"),

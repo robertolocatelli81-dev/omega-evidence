@@ -351,7 +351,7 @@ class Ledger:
                     raise ValueError("ledger line is not a JSON object")
             except (ValueError, RecursionError) as e:
                 raise RuntimeError(f"ledger corrotto alla riga {i + 1}: {e}") from e
-            why = core_problem(entry)   # 0.15.0: what verify_text refuses is never continued
+            why = "; ".join(w for w in (unknown_problem(entry), core_problem(entry)) if w)   # 0.15.0: what verify_text refuses is never continued
             if why:
                 raise RuntimeError(f"ledger corrotto alla riga {i + 1}: {why}")
             if entry.get("prev_hash") != prev or entry.get("self_hash") != _hash_entry(entry):
@@ -529,15 +529,32 @@ def core_problem(e: Dict) -> str:
     return "; ".join(out)
 
 
+ENTRY_KEYS = frozenset(CORE_FIELDS) | {"anchored_pack_sha3", "anchored_utc"}   # the pack verifier's LEDGER_ENTRY_KEYS
+
+
+def unknown_problem(e: Dict) -> str:
+    """"" when every top-level key of the entry is in ENTRY_KEYS; else `unknown_field:<keys>` (code-point order, joined by
+    ","). 0.15.0: the entry is a closed object on every path, as SPEC_EVIDENCE_FORMAT v0.17 §2.1 says. Declared differences
+    from it: the anchor fields `anchored_pack_sha3` / `anchored_utc` are read at the top level too, and cryptovalid's
+    optional attestation fields (`signature`, `signer`, `tsa_token`, `signature_pq`, `signer_pq`) are refused, because
+    here `self_hash` covers every key but itself (cryptovalid §3 leaves those five out of the hash)."""
+    unknown = sorted(k for k in e if k not in ENTRY_KEYS)
+    return "unknown_field:" + ",".join(unknown) if unknown else ""
+
+
 def verify_text(text: str) -> Tuple[bool, List[int]]:
-    """Ledger.verify() over a text already read — the verifier reads each file once, through read_input()."""
-    ok, bad, _ = verify_text_reason(text)
+    """Ledger.verify() over a text already read — the verifier reads each file once, through read_input(). Closed: an
+    entry with a top-level key outside ENTRY_KEYS breaks the chain (Ledger.verify, agent.verify, the trust store)."""
+    ok, bad, _ = verify_text_reason(text, closed=True)
     return ok, bad
 
 
-def verify_text_reason(text: str) -> Tuple[bool, List[int], str]:
+def verify_text_reason(text: str, closed: bool = False) -> Tuple[bool, List[int], str]:
     """verify_text() plus the core-field reason (core_problem) of the FIRST entry that breaks the chain, "" when that entry
-    breaks it for another reason (hash, link, idx, not JSON). The four verifiers name the same first entry."""
+    breaks it for another reason (hash, link, idx, not JSON). The four verifiers name the same first entry.
+    `closed`: a key outside ENTRY_KEYS breaks the chain too, its reason `unknown_field:<keys>` first (cryptovalid's
+    order). The pack verifier leaves it False and names those keys in its own ledger-chain detail, as Go, Java and
+    Node do."""
     bad: List[int] = []
     broken = False
     prev = GENESIS
@@ -566,7 +583,7 @@ def verify_text_reason(text: str) -> Tuple[bool, List[int], str]:
             continue
         idx = e.get("idx")
         sh = e.get("self_hash")
-        why = core_problem(e)
+        why = "; ".join(w for w in (unknown_problem(e) if closed else "", core_problem(e)) if w)
         if (why or isinstance(idx, bool) or idx != n or e.get("prev_hash") != prev
                 or not isinstance(sh, str) or sh != _hash_entry(e)):
             mark(i, why)
