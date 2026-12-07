@@ -18,10 +18,14 @@ sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import real_github_check as R  # noqa: E402
 
 
-@unittest.skipUnless(os.environ.get("OMEGA_EVIDENCE_REAL_GITHUB") == "1" and shutil.which("gh") and shutil.which("openssl"),
-                     "opt-in: OMEGA_EVIDENCE_REAL_GITHUB=1 with gh and openssl (downloads from GitHub)")
+@unittest.skipUnless(os.environ.get("OMEGA_EVIDENCE_REAL_GITHUB") == "1",
+                     "opt-in: OMEGA_EVIDENCE_REAL_GITHUB=1 with gh and openssl (downloads from GitHub; CI job real-github)")
 class TestRealGitHub(unittest.TestCase):
     def test_counts(self):
+        # asked for and not runnable = a failure, never a skip: the CI job real-github sets the variable (0.15.0)
+        missing = [t for t in ("gh", "openssl") if not shutil.which(t)]
+        if missing:
+            self.fail("OMEGA_EVIDENCE_REAL_GITHUB=1 but not on PATH: " + ", ".join(missing))
         d = os.environ.get("OMEGA_EVIDENCE_REAL_GITHUB_DIR") or tempfile.mkdtemp(prefix="real_github_")
         if not os.path.exists(os.path.join(d, "SHA256SUMS")):
             R.fetch(d)
@@ -33,6 +37,7 @@ class TestRealGitHub(unittest.TestCase):
                          r["bundle_errors"])
         self.assertEqual((r["bundle_subject_checked"], r["bundle_wrong_artifact_refused"]), (25, 25))
         self.assertEqual(r["bundle_time_checked"], 17)   # the 17 bundles with an RFC 3161 token; 8 carry a log entry only
+        self.assertEqual(r["bundle_tsa_asked_no_token_refused"], 8)   # asked for a TSA proof they do not carry (0.14.0)
         # at the current time a token whose TSA certificate has expired is refused, with that reason (1/17 on 18/11)
         for _name, at_gen, now in r["rfc3161_reasons"]:
             self.assertIsNone(at_gen)

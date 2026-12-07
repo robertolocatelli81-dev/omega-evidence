@@ -479,6 +479,17 @@ four verifiers (Python, Go, Java, Node); the same ledger with one changed byte w
   the `cryptovalid-interop` job, where `OE_REQUIRE_CRYPTOVALID=1` makes a missing package a failure); elsewhere it skips and
   says so, and the vendored vectors keep the comparison. The same job now checks that cryptovalid-opencore refuses the
   ledgers without `ts` or `data` or with `data` a list.
+- Three more tests that never ran in CI now run there (measured on 2026-12-07):
+  `tests/test_real_github_20261118.py` (opt-in until now) runs in the new `real-github` job with
+  `OMEGA_EVIDENCE_REAL_GITHUB=1`, where `gh` or `openssl` missing is a failure, not a skip. Run on today's download it
+  failed: 17 of 25 bundles verified, because since 0.14.0 a bundle asked with `tsa_ca_file` that carries no RFC 3161
+  token is refused (an argument that asks for a proof is not ignored when the proof is missing), and the 8 bundles
+  with a log entry only were asked that way. `tools/real_github_check.py` now gives the TSA roots only to the 17 bundles
+  with a token (25 of 25 verified) and counts the 8 asked without one as refused (`bundle_tsa_asked_no_token_refused`,
+  8). The Go and Java legs of `test_the_other_verifiers_agree` (`tests/test_banchi_20261120.py`) run in the
+  `independent-verifiers` job, where `OE_REQUIRE_ALL_VERIFIERS=1` makes a missing verifier a failure (the `test` job
+  has Node alone). `TestDoctorSelfExamine` in `tests/test_toolkit.py` is removed: it skipped in its `setUp` on every
+  run and called a `doctor` module that is not in this repository.
 
 Tests: `tests/test_missing_core_field_20261206.py` (9 tests: every non-empty subset of the five fields removed at every
 position of chains of one and three entries, LF and CRLF, 248 ledgers; every wrong JSON type of `ts` and `data`; `null`;

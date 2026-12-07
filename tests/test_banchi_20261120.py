@@ -269,6 +269,9 @@ class TestTrustReplayChangesNoKey(unittest.TestCase):
     def test_the_other_verifiers_agree(self):
         """fails on 6176841 (Node always; Go and Java with OEVERIFY_GO / OEVERIFY_JAVA): verdict PASS with the appended key"""
         vs = self._other_verifiers()
+        if os.environ.get("OE_REQUIRE_ALL_VERIFIERS") == "1" and sorted(n for n, _ in vs) != ["go", "java", "node"]:
+            self.fail("OE_REQUIRE_ALL_VERIFIERS=1 but only %s found (the CI job independent-verifiers sets it)"
+                      % sorted(n for n, _ in vs))
         if not vs:
             self.skipTest("no node, no OEVERIFY_GO, no OEVERIFY_JAVA")
         d = _tmp(self)

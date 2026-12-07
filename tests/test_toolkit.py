@@ -1018,28 +1018,6 @@ class TestNemesisRegressions(unittest.TestCase):
         self.assertIn("PRODUCER CLAIM", p["honest_scope"])
 
 
-class TestDoctorSelfExamine(unittest.TestCase):
-    def setUp(self):
-        self.skipTest('doctor: toolkit completo, non nel subset pubblico')
-
-    """The toolkit self-examines the host and reports what works / what to add."""
-
-    def _SKIPest_examine_reports_backend_and_core_always_available(self):
-        env = doctor.examine()
-        self.assertIn(env["crypto_backend"], ("cryptography", "pure-python"))
-        self.assertIn(env["os"], ("Linux", "Darwin", "Windows"))  # Mac reports 'Darwin'
-        caps = env["capabilities"]
-        # core capabilities are ALWAYS available, on any machine, stdlib-only
-        for core in ("canonical_hashing", "hash_chained_ledger", "evidence_packs",
-                     "offline_verifier", "chip_registry", "signing_and_verification"):
-            self.assertTrue(caps[core], core)
-        self.assertIsInstance(env["recommendations"], list)
-        self.assertIn("NOT", env["honest_scope"])   # honest: installs nothing
-
-    def test_render_is_text(self):
-        self.assertIn("host self-check", doctor.render(doctor.examine()))
-
-
 class TestAATInterop(unittest.TestCase):
     """draft-sharif-agent-audit-trail-04: export of an AgentEvidenceLog (one chain per session, genesis lifecycle
     record), chain verification, ES6/JCS numbers, signatures. Negatives first; every positive has its tampered twin."""

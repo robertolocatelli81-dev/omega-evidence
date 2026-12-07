@@ -22,6 +22,9 @@ offers (the call made on 18/11/2026 against 0.11.4), so the same script shows th
   bundle_time_checked     bundles whose verified timestamp falls inside the leaf certificate's validity
   bundle_subject_checked  bundles whose statement names the fixture's subject digest (or whose artifact is the signed one)
   bundle_wrong_artifact_refused  the same bundles asked about another SHA-256: verified False with an error
+  bundle_tsa_asked_no_token_refused  the bundles without an RFC 3161 token (a log entry only), asked with tsa_ca_file:
+                          verified False with an error (0.14.0: an argument that asks for a proof is not ignored when
+                          the proof is missing); the TSA roots are given only to the bundles that carry a token
 """
 from __future__ import annotations
 
@@ -143,7 +146,7 @@ def measure(d: str) -> dict:
            "rfc3161": 0, "rfc3161_verified": 0, "rfc3161_verified_now": 0, "rfc3161_wrong_digest": 0,
            "rfc3161_reasons": [], "bundle": 0, "bundle_verified": 0, "bundle_tampered_refused": 0,
            "bundle_time_checked": 0, "bundle_subject_checked": 0, "bundle_wrong_artifact_refused": 0,
-           "bundle_errors": []}
+           "bundle_tsa_asked_no_token_refused": 0, "bundle_errors": []}
     fx = json.loads(_read(FIXTURE, "r"))
     for name, b, art in bundles(d):
         vm = b["verificationMaterial"]
@@ -187,9 +190,15 @@ def measure(d: str) -> dict:
             sha = None
             if art is None:   # an attestation: the subject digest the fixture names must be a subject of its statement
                 sha = fx["attestations"][int(name[3:5])]["subject_digest"].split(":", 1)[1]
-            r = sigstore.verify_bundle(b, artifact=art, artifact_sha256=sha, tsa_ca_file=roots, tsa_untrusted=untrusted)
+            has_token = bool((vm.get("timestampVerificationData") or {}).get("rfc3161Timestamps"))
+            tsa = {"tsa_ca_file": roots, "tsa_untrusted": untrusted} if has_token else {}
+            r = sigstore.verify_bundle(b, artifact=art, artifact_sha256=sha, **tsa)
+            if not has_token:
+                asked = sigstore.verify_bundle(b, artifact=art, artifact_sha256=sha, tsa_ca_file=roots,
+                                               tsa_untrusted=untrusted)
+                res["bundle_tsa_asked_no_token_refused"] += asked["verified"] is False and bool(asked.get("error"))
             res["bundle_subject_checked"] += r["checks"].get("artifact") is True
-            wrong = sigstore.verify_bundle(b, artifact_sha256="0" * 64, tsa_ca_file=roots, tsa_untrusted=untrusted)
+            wrong = sigstore.verify_bundle(b, artifact_sha256="0" * 64, **tsa)
             res["bundle_wrong_artifact_refused"] += wrong["verified"] is False and bool(wrong.get("error"))
             res["bundle_verified"] += r["verified"] is True
             res["bundle_time_checked"] += r["checks"].get("signing_time_in_certificate") is True
@@ -198,7 +207,7 @@ def measure(d: str) -> dict:
                 bt["dsseEnvelope"] = tamper(bt["dsseEnvelope"])
             else:
                 art_t = bytes([art[0] ^ 1]) + art[1:]
-            rt = sigstore.verify_bundle(bt, artifact=art_t, tsa_ca_file=roots, tsa_untrusted=untrusted)
+            rt = sigstore.verify_bundle(bt, artifact=art_t, **tsa)
             res["bundle_tampered_refused"] += rt["verified"] is False and bool(rt.get("error"))
             if r["verified"] is not True:
                 res["bundle_errors"].append([name, r.get("error"), r.get("checks")])
