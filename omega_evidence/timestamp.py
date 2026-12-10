@@ -72,13 +72,21 @@ def _not_run(what: str, e: BaseException) -> CheckNotRun:
 def _run_openssl(cmd, **kw):
     """subprocess.run of openssl for a check: not started, or no answer within the timeout, is CheckNotRun."""
     try:
-        return subprocess.run(cmd, **kw)  # nosec B603 - fixed args, no shell
+        r = subprocess.run(cmd, **kw)  # nosec B603 - fixed args, no shell
     except subprocess.TimeoutExpired as e:
         raise _not_run("cannot run openssl here", OSError(f"no answer within {e.timeout:g} s")) from e
     except OSError as e:
         raise _not_run("cannot run openssl here", e) from e
+    err = r.stderr or b""
+    if _UNKNOWN_OPTION.match(err.encode("utf-8", "replace") if isinstance(err, str) else err):   # 0.15.1
+        raise _not_run("cannot run openssl here", OSError("it does not know an option of this check (OpenSSL 3.0 or later "
+                                                          "is needed)"))
+    return r
 
 
+# the first words of openssl's usage error ("verify: Unknown option: -x", LibreSSL "unknown option '-x'", 1.1.1 "ts: Unrecognized flag x"), and only there:
+# a TSA's free text can be repeated later in the output
+_UNKNOWN_OPTION = re.compile(rb"(?:[a-z0-9]+: )?(?:(?:Option )?[Uu]nknown option|Unrecognized flag)\b")
 _MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
                                        "Dec"), 1)}
 _GEN_TIME = re.compile(r"\ATime stamp: ([A-Z][a-z]{2}) {1,2}(\d{1,2}) (\d\d):(\d\d):(\d\d)(?:\.\d+)? (\d{4}) GMT\Z", re.ASCII)
@@ -348,8 +356,14 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
     def anchored(der: bytes, purpose: List[str]) -> bool:
         cp = os.path.join(d, "chain_c.pem")
         write(cp, _tsa_keyid._pem(der))
-        return _run_openssl([exe, "verify", "-CAfile", ca_file, "-no-CApath", "-no-CAstore", "-untrusted", pp] + purpose
-                            + [cp], capture_output=True, timeout=timeout).returncode == 0
+
+        def check(anchors: str) -> bool:
+            return _run_openssl([exe, "verify", "-auth_level", "1", "-CAfile", anchors, "-no-CApath", "-no-CAstore", "-untrusted",
+                                 pp] + purpose + [cp], capture_output=True, timeout=timeout).returncode == 0
+        if check(ca_file):
+            return True
+        some = _tsa_keyid.anchors_above(exe, cp, ca_file, ["-untrusted", pp], d, timeout, _run_openssl, write)
+        return some is not None and check(some)
 
     def issued(issuer: bytes, subject: bytes) -> bool:
         try:
@@ -360,7 +374,7 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
         ip, cp = os.path.join(d, "chain_i.pem"), os.path.join(d, "chain_s.pem")
         write(ip, _tsa_keyid._pem(issuer))
         write(cp, _tsa_keyid._pem(subject))
-        return _run_openssl([exe, "verify", "-partial_chain", "-trusted", ip, "-no-CApath", "-no-CAstore", cp],
+        return _run_openssl([exe, "verify", "-auth_level", "1", "-partial_chain", "-trusted", ip, "-no-CApath", "-no-CAstore", cp],
                             capture_output=True, timeout=timeout).returncode == 0
     if not anchored(signer, ["-purpose", "timestampsign"]):
         return None, "the signer certificate does not verify under ca_file"
@@ -372,6 +386,22 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
                 chain.append(cand)
                 todo.append(cand)
     return chain, ""
+
+
+def _ts_anchors(exe: str, tsr: str, ca_file: str, untrusted_pem: bytes, when: Optional[int], d: str, timeout: int,
+                write) -> Optional[str]:
+    """_tsa_keyid.anchors_above for the signer certificate of a reply, its certificates as untrusted ones"""
+    tok, sp, pp, up = (os.path.join(d, n) for n in ("a_tok.der", "a_signer.pem", "a_given.pem", "a_below.pem"))
+    kw = {"capture_output": True, "timeout": timeout}
+    if _run_openssl([exe, "ts", "-reply", "-in", tsr, "-token_out", "-out", tok], **kw).returncode != 0:
+        return None
+    write(up, (_run_openssl([exe, "pkcs7", "-inform", "DER", "-in", tok, "-print_certs"], **kw).stdout or b"") + untrusted_pem)
+    write(pp, untrusted_pem)
+    if _run_openssl([exe, "cms", "-verify", "-noverify", "-binary", "-inform", "DER", "-in", tok, "-signer", sp, "-out",
+                     os.devnull] + (["-certfile", pp] if untrusted_pem else []), **kw).returncode != 0 or not os.path.exists(sp):
+        return None
+    return _tsa_keyid.anchors_above(exe, sp, ca_file, ["-untrusted", up] + ([] if when is None else ["-attime", str(when)]), d,
+                                    timeout, _run_openssl, write)
 
 
 def _split_pem_certs(pem_text: str):
@@ -577,14 +607,22 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             elif not imprint_ok:
                 out["reason"] = "message imprint differs from the expected digest"
             return out
-        cmd = [exe, "ts", "-verify", "-in", tsr, "-digest", expected_digest_hex.lower(), "-CAfile", ca_file]
+        opts: List[str] = []
         if untrusted is not None:
             up = os.path.join(d, "untrusted.pem")
             _write(up, untrusted_pem)
-            cmd += ["-untrusted", up]
+            opts += ["-untrusted", up]
         if when is not None:
-            cmd += ["-attime", str(when)]
-        vr = _run_openssl(cmd, capture_output=True, text=True, timeout=timeout)
+            opts += ["-attime", str(when)]
+
+        def ts_verify(anchors: str):   # -auth_level 1 (0.15.1): no certificate of the chain signed with MD5 or SHA-1
+            # -propquery "": OpenSSL 1.1.1 accepts SHA-1 at level 1 and does not know this option
+            return _run_openssl([exe, "ts", "-verify", "-auth_level", "1", "-propquery", "", "-in", tsr, "-digest",
+                                 expected_digest_hex.lower(), "-CAfile", anchors] + opts, capture_output=True, text=True, timeout=timeout)
+        vr = ts_verify(ca_file)
+        if vr.returncode != 0:
+            some = _ts_anchors(exe, tsr, ca_file, untrusted_pem, when, d, timeout, _write)
+            vr = ts_verify(some) if some else vr
         vtext = (vr.stdout or "") + (vr.stderr or "")
         crypto_ok = vr.returncode == 0 and "Verification: OK" in vtext
         granted, imprint_hex = _reply_facts(exe, tsr, timeout, run=_run_openssl)
