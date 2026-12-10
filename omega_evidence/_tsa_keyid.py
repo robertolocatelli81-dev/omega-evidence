@@ -357,6 +357,45 @@ def signer(exe: str, facts: Dict, tmp: str, timeout: int, run: Callable,
     return None
 
 
+def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, timeout: int, run: Callable,
+                  write: Callable[[str, bytes], None]) -> Optional[str]:
+    """0.15.1: the file of the certificates of `ca_file` that signed `cert` (a PEM path), or another of them, through the
+    `-untrusted` ones of `opts`; None when the file holds one certificate, or when these are all or none. openssl builds a
+    chain on one certificate of the issuer's name, and which one is not the order given on every system: with two CAs of
+    one name and no authorityKeyIdentifier a valid token was refused in one order. No verdict is given here: the caller
+    runs its whole check again on this subset, so nothing the caller did not give is trusted."""
+    try:
+        with open(ca_file, "rb") as f:
+            pems = re.findall(rb"(?m)^-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----[ \t\r]*\n.*?-----END [A-Z0-9 ]+-----", f.read(), re.S)
+    except OSError:
+        return None   # openssl read it already, and said so
+    if len(pems) < 2 or any(c.startswith(b"-----BEGIN TRUSTED") for c in pems):
+        return None   # openssl's trust settings (x509 -addreject) are read with the whole file: a subset would drop a refusal
+    if run([exe, "verify", "-auth_level", "1", "-partial_chain", "-CAfile", ca_file, "-no-CApath", "-no-CAstore"] + opts + [cert],
+           capture_output=True, timeout=timeout).returncode not in (0, 2):
+        return None   # exit 1: openssl cannot load the file (a damaged block in it); 0 and 2 are its answers
+    one, below = os.path.join(tmp, "anchor_one.pem"), os.path.join(tmp, "anchor_below.pem")
+    found: List[bytes] = []
+    todo: List[Optional[bytes]] = [None]
+    while todo:
+        child = todo.pop()
+        if child is not None:
+            write(below, child + b"\n")
+        for c in pems:
+            if c in found:
+                continue
+            write(one, c + b"\n")
+            if run([exe, "verify", "-auth_level", "1", "-partial_chain", "-CAfile", one, "-no-CApath", "-no-CAstore"] + opts
+                   + [cert if child is None else below], capture_output=True, timeout=timeout).returncode == 0:
+                found.append(c)
+                todo.append(c)
+    if len(found) in (0, len(pems)):
+        return None
+    path = os.path.join(tmp, "anchors.pem")
+    write(path, b"\n".join(found) + b"\n")
+    return path
+
+
 def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, timeout: int, run: Callable,
            write: Callable[[str, bytes], None], untrusted_pem: bytes = b"", at_time: Optional[int] = None) -> Optional[str]:
     """steps (2)-(4) for the signer certificate of step (1): None when the token is established under `ca_file`, else
@@ -368,8 +407,14 @@ def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, tim
     write(sp, _pem(signer_der))
     write(up, b"".join(_pem(c) for c in facts["certificates"]) + untrusted_pem)
     when = [] if at_time is None else ["-attime", str(at_time)]
-    p = run([exe, "verify", "-purpose", "timestampsign", "-CAfile", ca_file, "-no-CApath", "-no-CAstore",
-             "-untrusted", up] + when + [sp], capture_output=True, timeout=timeout)
+
+    def verify(anchors: str):   # -auth_level 1 (0.15.1): no certificate of the chain signed with MD5 or SHA-1
+        return run([exe, "verify", "-auth_level", "1", "-purpose", "timestampsign", "-CAfile", anchors, "-no-CApath",
+                    "-no-CAstore", "-untrusted", up] + when + [sp], capture_output=True, timeout=timeout)
+    p = verify(ca_file)
+    if p.returncode != 0:
+        some = anchors_above(exe, sp, ca_file, ["-untrusted", up] + when, tmp, timeout, run, write)
+        p = verify(some) if some else p
     if p.returncode != 0:
         lines = [ln for ln in (p.stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
         # "error 10 at 0 depth lookup: certificate has expired" says why; the line after it only "verification failed"

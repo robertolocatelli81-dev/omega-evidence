@@ -10,6 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ruff - unused imports and names, undefined names, syntax errors
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ruff" && "$RUNNER_TEMP/ruff/bin/pip" install -q ruff==0.15.12
+          "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --select F,E9 .
+
   test:
     # The whole suite on the three systems, every Python from the declared minimum (3.9) to the newest, with and
     # without cryptography (the only declared dependency; the toolkit runs without it on pure-Python Ed25519).
@@ -17,12 +26,25 @@ jobs:
     # 3.9: ubuntu-24.04 (no 3.9 build for ubuntu-26.04 = ubuntu-latest); on macos-latest (arm64) and windows-latest
     # setup-python offers only 3.9.13, so 3.9 there is 3.9.13.
     runs-on: ${{ matrix.os == 'ubuntu' && (matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest') || matrix.os }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu, macos-latest, windows-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # 3.14: the release build runs "3.x"
         cryptography: ["yes", "no"]
+        include:   # the other processors, and the macOS before the latest: the oldest Python published for each and the newest
+          - {os: ubuntu-24.04-arm, python-version: "3.9", cryptography: "yes"}
+          - {os: ubuntu-24.04-arm, python-version: "3.14", cryptography: "yes"}
+          - {os: ubuntu-24.04-arm, python-version: "3.14", cryptography: "no"}
+          - {os: macos-15, python-version: "3.9", cryptography: "yes"}
+          - {os: macos-15, python-version: "3.14", cryptography: "no"}
+          - {os: macos-15-intel, python-version: "3.10", cryptography: "yes"}
+          - {os: macos-26-intel, python-version: "3.14", cryptography: "yes"}
+          - {os: macos-26-intel, python-version: "3.9", cryptography: "no"}
+          - {os: windows-11-arm, python-version: "3.11", cryptography: "yes"}
+          - {os: windows-11-arm, python-version: "3.14", cryptography: "yes"}
+          - {os: windows-11-arm, python-version: "3.14", cryptography: "no"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: "Set up Python ${{ matrix.python-version }}"
@@ -102,6 +124,13 @@ jobs:
           print("full volume ready:", d)
           PY
           echo "OE_FULL_DIR=$d" >> "$GITHUB_ENV"
+      - name: "Mac Intel: what pip needs to build cryptography (no x86-64 macOS wheel from 49.0.0 on)"
+        if: runner.os == 'macOS' && runner.arch == 'X64' && matrix.cryptography == 'yes'
+        shell: bash
+        run: |
+          cargo --version
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
       - name: Install package
         shell: bash
         run: |

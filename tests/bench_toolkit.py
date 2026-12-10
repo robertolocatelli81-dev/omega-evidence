@@ -112,7 +112,7 @@ def bench(scale, big, latency_n, batch_size=256):
         reps = 5
         n = scale + 100
         text = ledger.read_input(p).decode("utf-8")
-        vrate, vlat = _timed(lambda i: ledger.verify_text(text), reps, warmup=1)
+        vrate, vlat = _timed(lambda i, text=text: ledger.verify_text(text), reps, warmup=1)
         R["ledger_verify"] = {"entries": n, "entries_s": n * vrate, "latency_per_run": _lat(vlat), "runs": reps,
                               "note": "verify_text over the text read once: the verifier's ledger-chain path (strict profile, idx, links, hashes)"}
         (ok, bad), peak = _peak_alloc(lambda: ledger.verify_text(ledger.read_input(p).decode("utf-8")))   # read + verify, as the verifier does

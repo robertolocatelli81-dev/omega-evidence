@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.15.0
+pip install omega-evidence==0.15.1
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.15.0
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.15.1
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -453,6 +453,28 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 `drop_pq=True`. Without `cryptography` ≥ 48 (ML-DSA on the OpenSSL 3.5 wheels since 48.0.0; the backend is
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
+
+### 0.15.1 — security: a TSA chain signed with MD5 or SHA-1 (not released)
+
+- A token whose TSA certificate, or an intermediate below the root, is signed with MD5 was `verified: True` with `ca_file`
+  (measured on 0.15.0, both forms of `sid`): `openssl ts -verify` and `openssl verify` accept it at the security level they
+  use by default. RFC 6151 §2 (Informational, March 2011): MD5 "is no longer acceptable where collision resistance is
+  required such as digital signatures". Every chain is now checked with `-auth_level 1`, which refuses SHA-1 signatures
+  too: a token accepted by 0.15.0 under such a chain is now `verified: False`. The signature of a root of `ca_file` on
+  itself is not read: an old root signed with either is still an anchor.
+- `ca_file` with two CAs of one name, and a TSA certificate without authorityKeyIdentifier: a valid token was refused
+  depending on the order of the file, because openssl builds the chain on one certificate of the issuer's name only. A
+  refused chain is now checked again on the certificates of the file that signed it, and every order gives the same
+  verdict; a chain that ends at no root of the file is refused as before. A refusal costs one or more runs of openssl for
+  each certificate of the file, when it holds more than one. A file with a `TRUSTED CERTIFICATE` block (openssl's trust
+  settings, `openssl x509 -addreject`) is checked once, as openssl reads it: a certificate it rejects stays rejected, and
+  the order of such a file can still decide. A file openssl cannot load (a damaged block in it) is refused as before,
+  and a certificate whose `-----BEGIN` line does not start its line is no anchor, as before.
+- A certificate of `ca_file` that is not a self-signed root is a link like the others: an intermediate, or the TSA
+  certificate itself, signed with MD5 or SHA-1 is refused also when the file holds it.
+- An openssl that does not know an option of the check (LibreSSL, OpenSSL before 3.0) raises `CheckNotRun`: no verdict on the token.
+- Tests: `tests/test_tsa_chain_digests_20261210.py`, 5 tests (three fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
+  Linux and Windows on ARM64, macOS 15 and macOS on Intel; `ruff` for unused imports and names and syntax errors.
 
 ### 0.15.0 — every core field of a ledger entry is present, with its type (7 December 2026)
 

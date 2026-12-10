@@ -32,7 +32,6 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 
 from omega_evidence import pack as P, trust as TR  # noqa: E402
-from omega_evidence.ledger import Ledger  # noqa: E402
 from omega_evidence.signing import Identity  # noqa: E402
 from omega_evidence import verifier as V  # noqa: E402
 from omega_evidence.verifier import verify_pack  # noqa: E402

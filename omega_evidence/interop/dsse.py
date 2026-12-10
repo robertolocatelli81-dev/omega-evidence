@@ -50,7 +50,6 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-import json
 from typing import Any, Dict, Optional
 
 from ..canonical import canonical_json, sha256_bytes, sha3
