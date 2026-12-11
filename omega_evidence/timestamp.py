@@ -79,16 +79,39 @@ def _run_openssl(cmd, **kw):
         raise _not_run("cannot run openssl here", e) from e
     if r.returncode < 0 or (os.name == "nt" and r.returncode >= 0xC0000000):   # on Windows a crash is an NTSTATUS exit code
         raise _not_run("cannot run openssl here", OSError(f"it ended by a crash ({r.returncode})"))
-    err = r.stderr or b""
-    if _UNKNOWN_OPTION.match(err.encode("utf-8", "replace") if isinstance(err, str) else err):   # 0.15.1
-        raise _not_run("cannot run openssl here", OSError("it does not know an option of this check (OpenSSL 3.0 or later "
-                                                          "is needed)"))
+    why = _no_verdict(cmd[1:], r.returncode, r.stdout, r.stderr)   # 0.15.1
+    if why is not None:
+        raise _not_run("openssl gave no verdict here", OSError(why))
     return r
 
 
-# the first words of openssl's usage error ("verify: Unknown option: -x", LibreSSL "unknown option '-x'", 1.1.1 "ts: Unrecognized flag x"), and only there:
-# a TSA's free text can be repeated later in the output
-_UNKNOWN_OPTION = re.compile(rb"(?:[a-z0-9]+: )?(?:(?:Option )?[Uu]nknown option|Unrecognized flag)\b")
+# the first words on stderr of a usage error (a token's own text can only come later), after a warning of LibreSSL or of the loader
+_USAGE = re.compile(rb"(?:(?:WARNING: can't open config file|ERROR: ld\.so): [^\n]*\n)*"
+                    rb"(?:(?:[a-z0-9]+: )?(?:(?:Option )?[Uu]nknown option|Unrecognized flag)\b|usage:)")
+
+
+def _no_verdict(args: List[str], rc: int, out, err) -> Optional[str]:
+    """0.15.1: why an openssl that ended with an exit code checked nothing, or None when it answered. Exit 0 is no acceptance
+    without the words: LibreSSL 4.4.1 with OPENSSL_CONF on the configuration of OpenSSL 3 does nothing and exits 0 for
+    every command (omega-nucleo-comune 0.3.0, rule "A check by openssl")."""
+    out, err = ((x.encode("utf-8", "replace") if isinstance(x, str) else x or b"").replace(b"\r\n", b"\n") for x in (out, err))
+    if err.startswith(b"Error configuring OpenSSL"):
+        return "it did not read its configuration"
+    if os.name != "nt" and rc in (126, 127):
+        return f"it did not start (exit {rc})"
+    if rc != 0 and _USAGE.match(err):
+        return f"this openssl does not know an option of `{args[0]}` (OpenSSL 3.0 or later is needed)"
+    if args[0] == "ts" and "-verify" in args:
+        answered = re.search(rb"^Verification: (?:OK|FAILED)\b", out + b"\n" + err, re.M)
+    elif rc == 0 and args[0] == "verify":
+        answered = re.search(rb": OK$", out, re.M)
+    elif rc == 0 and args[0] == "cms" and "-verify" in args:
+        answered = b"erification successful" in err
+    else:
+        return None
+    return None if answered else f"`{args[0]}` ended (exit {rc}) without saying so"
+
+
 _MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
                                        "Dec"), 1)}
 _GEN_TIME = re.compile(r"\ATime stamp: ([A-Z][a-z]{2}) {1,2}(\d{1,2}) (\d\d):(\d\d):(\d\d)(?:\.\d+)? (\d{4}) GMT\Z", re.ASCII)

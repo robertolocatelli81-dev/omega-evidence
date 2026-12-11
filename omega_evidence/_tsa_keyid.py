@@ -359,10 +359,10 @@ def signer(exe: str, facts: Dict, tmp: str, timeout: int, run: Callable,
 
 def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, timeout: int, run: Callable,
                   write: Callable[[str, bytes], None]) -> Optional[str]:
-    """0.15.1: the file of the certificates of `ca_file` that signed `cert` (a PEM path), or another of them, through the
-    `-untrusted` ones of `opts`; None when the file holds one certificate, or when these are all or none. openssl builds a
-    chain on one certificate of the issuer's name, and which one is not the order given on every system: with two CAs of
-    one name and no authorityKeyIdentifier a valid token was refused in one order. No verdict is given here: the caller
+    """0.15.1: the file of one path of certificates of `ca_file` from `cert` (a PEM path) to a root, the shortest, through
+    the `-untrusted` ones of `opts`; None when there is none to try. openssl builds a chain on one certificate of the
+    issuer's name, and which one is not the order given on every system: with two CAs of one name and no
+    authorityKeyIdentifier, or two certificates of one CA, a valid token was refused in one order. No verdict is given here: the caller
     runs its whole check again on this subset, so nothing the caller did not give is trusted."""
     try:
         with open(ca_file, "rb") as f:
@@ -371,29 +371,33 @@ def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, 
         return None   # openssl read it already, and said so
     if len(pems) < 2 or any(c.startswith(b"-----BEGIN TRUSTED") for c in pems):
         return None   # openssl's trust settings (x509 -addreject) are read with the whole file: a subset would drop a refusal
-    if run([exe, "verify", "-auth_level", "1", "-partial_chain", "-CAfile", ca_file, "-no-CApath", "-no-CAstore"] + opts + [cert],
-           capture_output=True, timeout=timeout).returncode not in (0, 2):
+
+    def verify(anchors: str, leaf: str, options: List[str]) -> int:
+        return run([exe, "verify", "-auth_level", "1", "-CAfile", anchors, "-no-CApath", "-no-CAstore"] + options + [leaf],
+                   capture_output=True, timeout=timeout).returncode
+    partial = ["-partial_chain"]
+    # above an anchor openssl reads anchors alone, never again the -untrusted certificates
+    above = [o for i, o in enumerate(opts) if o != "-untrusted" and (i == 0 or opts[i - 1] != "-untrusted")]
+    if verify(ca_file, cert, partial + opts) not in (0, 2):
         return None   # exit 1: openssl cannot load the file (a damaged block in it); 0 and 2 are its answers
-    one, below = os.path.join(tmp, "anchor_one.pem"), os.path.join(tmp, "anchor_below.pem")
+    one, child, path = (os.path.join(tmp, n) for n in ("anchor_one.pem", "anchor_below.pem", "anchors.pem"))
     found: List[bytes] = []
-    todo: List[Optional[bytes]] = [None]
+    todo: List[List[bytes]] = [[]]   # the paths up from `cert`, the shortest first
     while todo:
-        child = todo.pop()
-        if child is not None:
-            write(below, child + b"\n")
+        below = todo.pop(0)
+        if below:
+            write(child, below[-1] + b"\n")
         for c in pems:
             if c in found:
                 continue
             write(one, c + b"\n")
-            if run([exe, "verify", "-auth_level", "1", "-partial_chain", "-CAfile", one, "-no-CApath", "-no-CAstore"] + opts
-                   + [cert if child is None else below], capture_output=True, timeout=timeout).returncode == 0:
+            if verify(one, child if below else cert, partial + (above if below else opts)) == 0:
                 found.append(c)
-                todo.append(c)
-    if len(found) in (0, len(pems)):
-        return None
-    path = os.path.join(tmp, "anchors.pem")
-    write(path, b"\n".join(found) + b"\n")
-    return path
+                todo.append(below + [c])
+                write(path, b"\n".join(below + [c]) + b"\n")
+                if verify(path, cert, opts) == 0:   # the path ends at a root
+                    return path if len(below) + 1 < len(pems) else None
+    return None
 
 
 def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, timeout: int, run: Callable,

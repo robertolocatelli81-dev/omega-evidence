@@ -126,6 +126,42 @@ class ChainDigestsAndOrder(unittest.TestCase):
             g.write(b"# " + f.read())                    # a BEGIN line that does not start its line: no block for openssl
         self.check("sub", ["hid", "other"], False)
 
+    def test_two_certificates_of_one_ca(self):
+        """one key, one name: the one that leads to no root of the file, or is signed with SHA-1, does not hide the other"""
+        for n, cn, by in (("root", "r", None), ("gone", "g", None), ("sub", "s", "root"), ("other", "o", None)):
+            self.cert(n, cn, "x_ca", by)
+        self.cert("tsa", "t", "x_tsa", "sub")
+        for twin, by, md in (("dead", "gone", "sha256"), ("weak", "root", "sha1")):
+            K._run(K.EXE, "x509", "-req", "-in", self.p("sub.csr"), "-CA", self.p(by + ".crt"), "-CAkey", self.p(by + ".key"),
+                   "-set_serial", "8", "-" + md, "-days", "2", "-extfile", self.p("ext.cnf"), "-extensions", "x_ca", "-out",
+                   self.p(twin + ".crt"))
+            self.check("other", ["sub", twin, "root"], True, chain=1)
+        self.check("other", ["weak", "root"], False)
+
+    def test_an_openssl_that_checks_nothing_gives_no_verdict(self):
+        """exit 0 without a word, as LibreSSL 4.4.1 on a configuration of OpenSSL 3; a configuration or a library missing;
+        for every command, and for `ts -verify` alone"""
+        real = subprocess.run
+        lab = K.Lab(self.d, "lab")
+        tsr = lab.tsr()
+        for form in (tsr, K.reply(lab.resign(lab.tstinfo(tsr)))):
+            b64 = base64.b64encode(form).decode()
+            self.assertTrue(T.verify(b64, K.DIGEST, ca_file=lab.j("ca.crt"))["verified"])
+            for code, err in ((0, ""), (0, "Error configuring OpenSSL\n1:error\n"), (1, "usage: verify [-CAfile file]\n"),
+                              (1, "WARNING: can't open config file: /x\nusage:\n"), (0, "Verification: \n")):
+                for only in ("", "ts", "verify"):
+                    def run(argv, *a, **k):
+                        if argv[1] != only and only or only == "ts" and "-verify" not in argv:
+                            return real(argv, *a, **k)
+                        e = err if k.get("text") else err.encode()
+                        return subprocess.CompletedProcess(argv, code, stdout=e[:0], stderr=e)
+                    if only == ("verify" if form is tsr else "ts"):
+                        continue                         # this form of `sid` does not use that command
+                    with self.subTest(code=code, err=err, only=only), mock.patch.object(T.subprocess, "run", run), \
+                            self.assertRaises(T.CheckNotRun):
+                        T.verify(b64, K.DIGEST, ca_file=lab.j("ca.crt"))
+        self.assertIn("exit 127", T._no_verdict(["ts", "-verify"], 127, "", "x") if os.name != "nt" else "exit 127")
+
     def test_openssl_1_1_1_gives_no_verdict(self):
         """as OpenSSL 1.1.1w, which accepts SHA-1 at -auth_level 1: no verdict on a valid token"""
         real = subprocess.run

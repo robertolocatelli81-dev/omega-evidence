@@ -464,16 +464,20 @@ very function registered) the layer is reported present-but-unverifiable (never 
   itself is not read: an old root signed with either is still an anchor.
 - `ca_file` with two CAs of one name, and a TSA certificate without authorityKeyIdentifier: a valid token was refused
   depending on the order of the file, because openssl builds the chain on one certificate of the issuer's name only. A
-  refused chain is now checked again on the certificates of the file that signed it, and every order gives the same
-  verdict; a chain that ends at no root of the file is refused as before. A refusal costs one or more runs of openssl for
+  refused chain is now checked again on one path of certificates of the file, from the TSA certificate to a root, so the
+  order of the file no longer decides, also with two certificates of one CA of which one leads to no root of the file or
+  is signed with SHA-1 (two certificates of one name inside the token still can); a chain that ends at no root of the
+  file is refused as before. A refusal costs one or more runs of openssl for
   each certificate of the file, when it holds more than one. A file with a `TRUSTED CERTIFICATE` block (openssl's trust
   settings, `openssl x509 -addreject`) is checked once, as openssl reads it: a certificate it rejects stays rejected, and
   the order of such a file can still decide. A file openssl cannot load (a damaged block in it) is refused as before,
   and a certificate whose `-----BEGIN` line does not start its line is no anchor, as before.
 - A certificate of `ca_file` that is not a self-signed root is a link like the others: an intermediate, or the TSA
   certificate itself, signed with MD5 or SHA-1 is refused also when the file holds it.
-- An openssl that does not know an option of the check (LibreSSL, OpenSSL 1.1.1), or that ends by a crash, raises
-  `CheckNotRun`: no verdict on the token (until 0.15.0 `verified: False`). OpenSSL 1.1.1 accepts a SHA-1 signature at `-auth_level 1` (measured with 1.1.1w), so `ts -verify` also gets
+- An openssl that does not know an option of the check (LibreSSL, OpenSSL 1.1.1), that ends by a crash, that cannot load
+  its libraries (exit 126 or 127, not on Windows) or its configuration, or that exits without the words of its verdict
+  raises `CheckNotRun`: no verdict on the token (until 0.15.0 `verified: False`). LibreSSL 4.4.1 with `OPENSSL_CONF` on a
+  configuration of OpenSSL 3 does nothing and exits 0. OpenSSL 1.1.1 accepts a SHA-1 signature at `-auth_level 1` (measured with 1.1.1w), so `ts -verify` also gets
   `-propquery ""`, which only OpenSSL 3.0 or later knows and which changes nothing there.
 - OpenSSL as AlmaLinux and Fedora package it (Red Hat's crypto-policies) lets the system's policy allow SHA-1: after `update-crypto-policies --set LEGACY` on AlmaLinux
   9.9 (OpenSSL 3.5.9), and by default on Fedora 40 (3.2.4), a certificate signed with SHA-1 is still accepted; one signed
@@ -482,7 +486,7 @@ very function registered) the layer is reported present-but-unverifiable (never 
   the 50.0.0 this package requires): `available()` answered true, and `verify_fn` and the AAT reader took a valid
   ML-DSA-65 signature as an invalid one (the pack verifier did not register the layer: its known-answer gate failed).
   It is now not available, as without the module (`tests/test_no_ml_dsa_20261211.py`).
-- Tests: `tests/test_tsa_chain_digests_20261210.py`, 6 tests (four fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
+- Tests: `tests/test_tsa_chain_digests_20261210.py`, 9 tests (seven fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
   Linux and Windows on ARM64, macOS 15 and macOS on Intel; `ruff` for unused imports and names and syntax errors.
 
 ### 0.15.0 — every core field of a ledger entry is present, with its type (7 December 2026)
