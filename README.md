@@ -41,7 +41,7 @@ the index links carry `#sha256=` fragments, so pip verifies every download.
 | `attestation` | PII-free attestation primitive — salted per-record digests, **no linkability** |
 | `verifier` | One offline verifier with **graduated authenticity** |
 | `interop.dsse` | A pack as a DSSE envelope over an in-toto Statement v1 (Ed25519), and the check of DSSE envelopes made by others: Ed25519 or ECDSA P-256 / SHA-256, with a public key or an X.509 certificate the caller gives (0.12.0) |
-| `interop.sigstore` | Reads a sigstore bundle v0.1–v0.3 (GitHub artifact attestations are such bundles) and checks offline the signature, the artifact digest and the RFC 3161 tokens; what it does not check — the chain to Fulcio, the identity, Rekor, the validity window a trusted root gives each TSA — is listed in every result (0.12.0) |
+| `interop.sigstore` | Reads a sigstore bundle v0.1–v0.3 (GitHub artifact attestations are such bundles) and checks offline the signature, the artifact digest and the RFC 3161 tokens; with a sigstore `trusted_root.json` the caller gives, also the certificate's chain and SCTs, the Rekor entries, the validity windows and the expected identity (0.16.0); what it did not check is listed in every result (0.12.0) |
 | `interop.sdjwt` | SD-JWT (RFC 9901) issue / verify, SD-JWT VC issuer JWS in EdDSA or ES256, the issuer key from the `x5c` chain under the caller's CA certificates (0.16.0), Key Binding JWT |
 | `interop.aat` | Export/verify **Agent Audit Trail** chains (draft-sharif-agent-audit-trail-**04**): JCS hash chain, record phases, §7 detail fields, ES256 / ML-DSA-65 / hybrid signatures resolved by RFC 7638 thumbprint, Merkle epochs (RFC 6962), tombstones, session close, JSONL/CSV |
 
@@ -116,6 +116,15 @@ r = sigstore.verify_bundle(bundle, artifact_sha256="DIGEST",          # or artif
                            tsa_untrusted="tsa_untrusted.pem")         # the TSA leaf and intermediates
 print(r["verified"], r["checks"], r["error"])
 print(r["not_verified"])   # the chain to Fulcio / GitHub's CA, the identity, Rekor: NOT checked here
+
+# with a trusted root the chain, the SCTs, the log entries and the identity are checked too (0.16.0). One line of
+# `gh attestation trusted-root` (GitHub's or Sigstore's), or targets/trusted_root.json of sigstore/root-signing
+with open("trusted_root.json", encoding="utf-8") as f:
+    root = f.read()
+r = sigstore.verify_bundle(bundle, artifact_sha256="DIGEST", trusted_root=root, identity={
+    "san": "https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/tags/v1.0.0",
+    "issuer": "https://token.actions.githubusercontent.com"})
+print(r["verified"], r["checks"], r["error"])
 ```
 
 The TSA certificates are in the trusted root (`gh attestation trusted-root`, `timestampAuthorities`);
@@ -373,18 +382,21 @@ CA/PKI, not the official CSIRT/ENISA or TRACES channel, and not legal advice.
 The trust registry is TOFU: it proves a key was decided to be trusted and
 prevents silent key-swap, not the legal identity of the holder.
 Material signed by others: `interop.dsse` and `interop.sigstore` check a signature with the key the caller gives or
-the certificate the bundle carries, and RFC 3161 tokens against the caller's anchors. They do not build the
-certificate's chain to Fulcio or to GitHub's CA, do not read the identity in it, do not verify Rekor entries and do not
-apply the `validFor` window a trusted root gives each timestamp authority; every result of `verify_bundle` lists this
-under `not_verified`. For those, use `gh attestation verify`, `cosign` or a
-sigstore client with the trusted root.
+the certificate the bundle carries, and RFC 3161 tokens against the caller's anchors. Without `trusted_root` they do not
+build the certificate's chain to Fulcio or to GitHub's CA, do not read the identity in it, do not verify Rekor entries and
+do not apply the `validFor` window a trusted root gives each timestamp authority; every result of `verify_bundle` lists
+this under `not_verified`. With `trusted_root` (0.16.0) `verify_bundle` checks them; the trusted root is read as the caller
+gave it: fetching it through TUF, and keeping it fresh, stays with the caller or with a sigstore client.
+An attestation whose statement is in-toto v0.1 is refused, not verified: npm's publish attestations are of this kind (npm's
+SLSA v1 provenance is not).
 
 ## Standards
 
 RFC 3161 (timestamping, optional `openssl`; the TSA certificate chain is checked now unless the caller names an
 instant or asks for the token's genTime, and the result says which); DSSE v1.0.2 and in-toto Statement v1
 (`interop.dsse`); sigstore bundle, protobuf-specs v0.5.2 (`interop.sigstore`: signature, artifact and RFC 3161
-tokens only — not the Fulcio chain, the identity or Rekor); RFC 4998 / eIDAS LTA renewal *semantics*
+tokens; since 0.16.0, with the caller's trusted root, the Sigstore Client Spec §4.2–4.4: RFC 5280 path at the verified
+time, SCTs and Merkle proofs of RFC 6962 / RFC 9162, C2SP signed-note and tlog-checkpoint, Rekor v1 and v2 entries); RFC 4998 / eIDAS LTA renewal *semantics*
 (`preservation`: long-term evidence records renewed across hash and timestamp aging, verifiable
 offline, tested — not the RFC 4998 ASN.1 wire format); Ed25519 with an optional post-quantum
 co-signature — since 0.7.0 **ML-DSA-65 (FIPS 204)** built in through `cryptography` ≥ 48, SLH-DSA (FIPS 205)
@@ -494,11 +506,56 @@ very function registered) the layer is reported present-but-unverifiable (never 
   a self-signed signing certificate, or one whose keyUsage has no digitalSignature, is refused. The result's
   `issuer_certificate` names the subject, which is the Issuer, and says whether `iss` is a URI of the certificate
   (`iss_in_san_uri`: `iss` is not authenticated by this mechanism), whether the trust anchor is in `x5c`, which HAIP forbids
-  to the issuer (reported, not refused), and that revocation was not checked. Without `openssl` or `cryptography`:
-  `verified: None`. Measured on chains made by the tests (`tests/test_sdjwt_x5c_20261211.py`, 9 tests), not on a
+  to the issuer (reported, not refused), the `extended_key_usage` of the certificate (reported: neither HAIP nor the draft
+  names a purpose, so
+  a certificate for TLS is accepted under the caller's anchors), and that revocation was not checked. Without `openssl` or `cryptography`:
+  `verified: None`. Measured on chains made by the tests (`tests/test_sdjwt_x5c_20261211.py`, 12 tests), not on a
   credential of a real issuer. With a key given, as before, `x5c` is not read. Two keys or none is a `ValueError`.
+- **New: a sigstore bundle checked against a trusted root** (Sigstore Client Spec §4.2–4.4, sigstore/architecture-docs
+  82f7d95, read 11 December 2026): `interop.sigstore.verify_bundle(bundle, trusted_root=…, identity=…)`, offline; the trusted
+  root is the content the caller gives, never fetched. Each check is named in `checks`: the RFC 3161 tokens under a timestamp
+  authority of the root whose `validFor` holds the genTime and whose own certificate signed; the Signed Entry Timestamp; the
+  certificate's chain at every verified time, for code signing; every embedded SCT; the checkpoint and the inclusion proof;
+  and that the logged entry (hashedrekord 0.0.1 and 0.0.2, dsse 0.0.1, intoto 0.0.2) is about this signature, this
+  certificate and this artifact. `identity` is compared exactly (SAN, OIDC issuer, other Fulcio extensions by OID); without
+  it the result says that WHO signed was not checked, because anyone can get a Fulcio certificate. A trusted root that lists
+  transparency logs or CT logs makes a log entry or an SCT required; GitHub's lists none. Without `openssl` or
+  `cryptography` such a check is None. Two certificates of one CA in the trusted root, one with a pathlen that refuses the
+  path: every order of them is tried, 256 at most, so the file's order does not decide. Without `trusted_root` only what the
+  next four items say changes (measured against 9ad176a on 5,384 calls over 164 real, conformance and altered bundles: 5,031
+  the same; the others are those items' but one, where a certificate extension that is not DER raised a `ValueError` out of
+  the function and is now an `error`; the item on what a bundle can write came after that count).
+  Measured on 11 December 2026: on the 76 bundle cases of sigstore-conformance (63382bb), the 26 valid ones are verified and the
+  50 that must fail are not; `bundle-with-root-cert_fail` fails here for its P-384 signature with SHA-256, not for the root
+  certificate it carries, which is ignored as sigstore_bundle.proto says. On the 66 real bundles with a certificate out of 88
+  (GitHub, npm, sigstore releases), the verdict is that of sigstore-python 4.6.0 on 54; the 12 others are npm bundles whose log
+  entry is intoto 0.0.2, which sigstore-python refuses by type and @sigstore/verify 4.1.5 verifies as this module does. Not
+  checked: revocation, the trusted root's own TUF signatures and age, the witnesses' cosignatures. 49 of those cases and a whole
+  instance made by the test are in `tests/test_sigstore_root_20261211.py` (63 tests); no real bundle logged by a production
+  Rekor v2 was found to measure.
+- **`interop.sigstore` reads signatures in ECDSA P-384 with SHA-384 and P-521 with SHA-512**, the pairs of the Sigstore algorithm
+  registry (architecture-docs 82f7d95, algorithm-registry.md), with or without a trusted root: until 0.15.0 `signature` was None.
+  No other pair: a P-384 signature with SHA-256, which sigstore_common.proto marks deprecated, is not verified. The
+  messageDigest of such a bundle is a SHA-384 or SHA-512, so `artifact_sha256` cannot be compared with it (`artifact` None):
+  pass `artifact`, the bytes.
+  `interop.dsse` is unchanged for every other caller (P-384 is an unsupported key there), because DSSE names no algorithm.
+- **A `null` in a sigstore bundle is a field that is not set**, as ProtoJSON says: until 0.15.0 a bundle with
+  `"timestampVerificationData": null` was an `error`. 7 of those 88 real bundles have one, all npm's: 3 are now verified, 4 are
+  Statement v0.1.
+- **What a bundle can write is refused or said.** A v0.3 bundle whose key comes in an `x509CertificateChain` is an `error`
+  (sigstore_bundle.proto requires the single `certificate` there for keyless signing with the public instance; sigstore-python,
+  sigstore-js and sigstore-go refuse the chain whatever the instance, sigstore-go unless told otherwise); until 0.15.0 it was
+  read. `not_verified` now says when no artifact was given and, with a trusted root, that the `log_index` and `integrated_time`
+  of an entry without a verified inclusion promise are not verified. A leaf certificate whose subject or issuer is not DER, or
+  whose key is on an unknown curve, raised an exception out of `verify_bundle` (and the second out of `dsse.from_dsse`) until
+  0.15.0: now an `error`.
+- **npm: its publish attestations are not verified by this toolkit**, with or without npm's key. The npm packages measured have
+  two attestations: the provenance (SLSA v1 in an in-toto Statement v1), which is verified, and the publish attestation, an
+  in-toto Statement **v0.1**, which is refused as before, because in-toto's docs/validation.md says to reject a statement that
+  is not v1 (all 16 publish attestations, and 2 older provenances in SLSA v0.2; @sigstore/verify 4.1.5 accepts these 18).
+  `verified` is False with the `_type` in `error`, and `not_verified` now says that the signature itself was not judged.
 - The SD-JWT VC draft cited is -28 (30 November 2026): its rules used here (§2.2.1, §2.2.2.3) are those of -27.
-- Tests: `tests/test_tsa_chain_digests_20261210.py`, 9 tests (seven fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
+- Tests: `tests/test_tsa_chain_digests_20261210.py`, 10 tests (eight fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
   Linux and Windows on ARM64, macOS 15 and macOS on Intel; `ruff` for unused imports and names and syntax errors.
 
 ### 0.15.0 — every core field of a ledger entry is present, with its type (7 December 2026)
@@ -1739,6 +1796,7 @@ python3 tests/test_uso_reale_20261118.py           # DSSE in ECDSA P-256, RFC 31
 python3 tests/test_nemesis_20261118.py             # the same, review of 18/11/2026: unpadded base64, key hint, caller key, valid_for, media types
 python3 tests/test_secrets_20261127.py             # a secret given (key, URL password, token) is in no output, in 10 encodings or in part
 python3 tests/test_ogni_sistema_20261127.py         # what the suite found on macOS and Windows: IPv4 literals, the key file's ACL
+python3 tests/test_sigstore_root_20261211.py        # sigstore bundles against a trusted root: conformance vectors, an instance made here
 OMEGA_EVIDENCE_REAL_GITHUB=1 python3 tests/test_real_github_20261118.py   # the same on 25 real bundles from GitHub (network, gh)
 python3 tests/fuzz_toolkit.py --iterations 3000     # seeded mutation fuzz of the verifier and the ledger (exit 1 on a violation)
 python3 tests/fuzz_toolkit.py --ablate signature    # positive control: the sabotaged verifier must make the fuzzer red (6 ablations)

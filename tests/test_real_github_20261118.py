@@ -38,6 +38,7 @@ class TestRealGitHub(unittest.TestCase):
         self.assertEqual((r["bundle_subject_checked"], r["bundle_wrong_artifact_refused"]), (25, 25))
         self.assertEqual(r["bundle_time_checked"], 17)   # the 17 bundles with an RFC 3161 token; 8 carry a log entry only
         self.assertEqual(r["bundle_tsa_asked_no_token_refused"], 8)   # asked for a TSA proof they do not carry (0.14.0)
+        self.assertEqual(r["bundle_one_trusted_root"], 25)   # Sigstore Public Good or GitHub's, never both (0.16.0)
         # at the current time a token whose TSA certificate has expired is refused, with that reason (1/17 on 18/11)
         for _name, at_gen, now in r["rfc3161_reasons"]:
             self.assertIsNone(at_gen)

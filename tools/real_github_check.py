@@ -25,6 +25,8 @@ offers (the call made on 18/11/2026 against 0.11.4), so the same script shows th
   bundle_tsa_asked_no_token_refused  the bundles without an RFC 3161 token (a log entry only), asked with tsa_ca_file:
                           verified False with an error (0.14.0: an argument that asks for a proof is not ignored when
                           the proof is missing); the TSA roots are given only to the bundles that carry a token
+  bundle_one_trusted_root bundles verified with exactly one of the trusted roots of `gh attestation trusted-root` (0.16.0:
+                          Sigstore Public Good and GitHub's): its chain, SCTs, log entries, times; with the other, refused
 """
 from __future__ import annotations
 
@@ -146,7 +148,8 @@ def measure(d: str) -> dict:
            "rfc3161": 0, "rfc3161_verified": 0, "rfc3161_verified_now": 0, "rfc3161_wrong_digest": 0,
            "rfc3161_reasons": [], "bundle": 0, "bundle_verified": 0, "bundle_tampered_refused": 0,
            "bundle_time_checked": 0, "bundle_subject_checked": 0, "bundle_wrong_artifact_refused": 0,
-           "bundle_tsa_asked_no_token_refused": 0, "bundle_errors": []}
+           "bundle_tsa_asked_no_token_refused": 0, "bundle_errors": [], "bundle_one_trusted_root": 0}
+    trusted = [x for x in _read(os.path.join(d, "gh_trusted_root.jsonl"), "r").splitlines() if x.strip()]
     fx = json.loads(_read(FIXTURE, "r"))
     for name, b, art in bundles(d):
         vm = b["verificationMaterial"]
@@ -197,6 +200,9 @@ def measure(d: str) -> dict:
                 asked = sigstore.verify_bundle(b, artifact=art, artifact_sha256=sha, tsa_ca_file=roots,
                                                tsa_untrusted=untrusted)
                 res["bundle_tsa_asked_no_token_refused"] += asked["verified"] is False and bool(asked.get("error"))
+            if "trusted_root" in inspect.signature(sigstore.verify_bundle).parameters:
+                res["bundle_one_trusted_root"] += [sigstore.verify_bundle(
+                    b, artifact=art, artifact_sha256=sha, trusted_root=x)["verified"] for x in trusted].count(True) == 1
             res["bundle_subject_checked"] += r["checks"].get("artifact") is True
             wrong = sigstore.verify_bundle(b, artifact_sha256="0" * 64, **tsa)
             res["bundle_wrong_artifact_refused"] += wrong["verified"] is False and bool(wrong.get("error"))

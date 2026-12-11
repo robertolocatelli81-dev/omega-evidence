@@ -42,7 +42,7 @@ class X5c(unittest.TestCase):
         self.cert("sub", "root", ca=True)
         self.cert("leaf", "sub", uri=ISS)
 
-    def cert(self, name, by=None, cn=None, ca=False, uri=None, usage=True, start=-DAY, end=DAY, key=None, md=None):
+    def cert(self, name, by=None, cn=None, ca=False, uri=None, usage=True, start=-DAY, end=DAY, key=None, md=None, eku=None):
         self.keys[name] = key = key or ec.generate_private_key(ec.SECP256R1())
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn or name)])
         when = [datetime.datetime.fromtimestamp(NOW + s, datetime.timezone.utc) for s in (start, end)]
@@ -53,6 +53,8 @@ class X5c(unittest.TestCase):
         b = b.add_extension(x509.KeyUsage(usage and not ca, False, False, False, not usage, ca, False, False, False), True)
         if uri:
             b = b.add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(uri)]), False)
+        if eku:
+            b = b.add_extension(x509.ExtendedKeyUsage([eku]), True)
         signer = self.keys[by or name]
         ed = isinstance(signer, ed25519.Ed25519PrivateKey)
         self.certs[name] = b.sign(signer, None if ed else md or hashes.SHA256())
@@ -130,6 +132,13 @@ class X5c(unittest.TestCase):
         self.cert("p384", "sub", key=ec.generate_private_key(ec.SECP384R1()))
         self.refused("ES256 verifies with a P-256 key", chain=("p384", "sub"), key="p384")
 
+    def test_the_extended_key_usage_is_reported(self):
+        """RFC 5280 §4.2.1.12: no profile names the purpose of an issuer's certificate, so the caller judges it"""
+        self.assertIsNone(self.check()["issuer_certificate"]["extended_key_usage"])
+        self.cert("tls", "sub", eku=x509.oid.ExtendedKeyUsageOID.SERVER_AUTH)
+        r = self.check(chain=("tls", "sub"), key="tls")
+        self.assertEqual((r["verified"], r["issuer_certificate"]["extended_key_usage"]), (True, ["1.3.6.1.5.5.7.3.1"]))
+
     def test_sha1_link(self):
         """the intermediate signed with SHA-1 (by openssl: cryptography does not sign with it), and with SHA-256 as control"""
         def p(n):
@@ -169,6 +178,7 @@ class X5c(unittest.TestCase):
                                  x5c_trust_anchors=self.anchors("root"))
                 self.assertEqual((r["verified"], "x5c: an array" in r["error"]), (False, True), r)
         url = base64.urlsafe_b64encode(b"\xff\xfe\xfd" + base64.b64decode(leaf)).decode()
+        self.refused("does not certify", x5c=[leaf] * 10)                # ten are read
         for bad in (leaf[:-8], leaf + "\n", "", "AAAA", url, base64.b64encode(base64.b64decode(leaf) + b"\0").decode()):
             with self.subTest(bad=bad[-12:]):
                 self.refused("not a list of X.509 certificates", x5c=[bad, sub])
@@ -192,6 +202,19 @@ class X5c(unittest.TestCase):
         with unittest.mock.patch.object(sdjwt.shutil, "which", return_value=None):
             r = self.check()
         self.assertEqual((r["verified"], "not checked here" in r["error"]), (None, True))
+
+    def test_without_cryptography_it_is_not_checked(self):
+        header = {"alg": "EdDSA", "typ": "dc+sd-jwt", "x5c": [self.b64("leaf")]}
+        tok, path = E.token(self.keys["leaf"], header), self.anchors("sub")
+        with unittest.mock.patch.dict(sys.modules, {"cryptography": None}):
+            r = sdjwt.verify(tok, now=NOW, x5c_trust_anchors=path)
+        self.assertEqual((r["verified"], "cryptography" in r["error"]), (None, True), r)
+
+    def test_the_clock_when_no_time_is_given(self):
+        with unittest.mock.patch.object(sdjwt.time, "time", return_value=NOW):
+            self.assertIs(self.check(now=None)["verified"], True)
+        with unittest.mock.patch.object(sdjwt.time, "time", return_value=NOW + 2 * DAY):
+            self.refused("trust anchor", now=None)
 
 
 if __name__ == "__main__":

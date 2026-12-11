@@ -58,6 +58,10 @@ from ..signing import Identity, verify_signature
 
 _ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")   # RFC 8410 §4: SubjectPublicKeyInfo of an Ed25519 key
 SUPPORTED_KEYS = "Ed25519, ECDSA P-256 with SHA-256"
+# each curve with the one hash the Sigstore algorithm registry gives it (sigstore/architecture-docs, algorithm-registry.md);
+# P-384 and P-521 are read for interop.sigstore only (0.16.0): DSSE names no algorithm, so from_dsse stays as it was
+_ECDSA = {"secp256r1": ("ecdsa-p256", "sha256"), "secp384r1": ("ecdsa-p384", "sha384"), "secp521r1": ("ecdsa-p521", "sha512")}
+ECDSA_HASHES = dict(_ECDSA.values())
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -145,20 +149,21 @@ def _crypto():
         return None
 
 
-def _key_from_object(k, source: str):
+def _key_from_object(k, source: str, sigstore_keys: bool):
     c = _crypto()
     x509, serialization, ec, ed25519 = c
     if isinstance(k, ed25519.Ed25519PublicKey):
         raw = k.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         return ("ed25519", _b64(raw), source)
     if isinstance(k, ec.EllipticCurvePublicKey):
-        if k.curve.name != "secp256r1":
-            raise ValueError(f"unsupported key: ECDSA on {k.curve.name} (supported: {SUPPORTED_KEYS})")
-        return ("ecdsa-p256", k, source)
+        if k.curve.name not in (_ECDSA if sigstore_keys else ("secp256r1",)):
+            more = ", ECDSA P-384 with SHA-384, ECDSA P-521 with SHA-512" if sigstore_keys else ""
+            raise ValueError(f"unsupported key: ECDSA on {k.curve.name} (supported: {SUPPORTED_KEYS}{more})")
+        return (_ECDSA[k.curve.name][0], k, source)
     raise ValueError(f"unsupported key: {type(k).__name__} (supported: {SUPPORTED_KEYS})")
 
 
-def _key_from_der(der: bytes, source: str):
+def _key_from_der(der: bytes, source: str, sigstore_keys: bool):
     if len(der) == 44 and der.startswith(_ED25519_SPKI_PREFIX):   # read without cryptography
         return ("ed25519", _b64(der[12:]), source + " (SPKI)")
     c = _crypto()
@@ -166,7 +171,7 @@ def _key_from_der(der: bytes, source: str):
         raise ValueError("this key needs the cryptography package, which is not installed: not checked")
     x509, serialization = c[0], c[1]
     try:
-        return _key_from_object(serialization.load_der_public_key(der), source + " (SPKI)")
+        return _key_from_object(serialization.load_der_public_key(der), source + " (SPKI)", sigstore_keys)
     except ValueError as e:
         if str(e).startswith("unsupported key"):
             raise
@@ -176,14 +181,20 @@ def _key_from_der(der: bytes, source: str):
         cert = x509.load_der_x509_certificate(der)
     except Exception:  # noqa: BLE001
         raise ValueError("key is neither a DER SubjectPublicKeyInfo nor a DER X.509 certificate") from None
-    return _key_from_object(cert.public_key(), source + " (X.509 certificate; its chain and identity are NOT checked)")
+    try:
+        key = cert.public_key()
+    except Exception as e:  # noqa: BLE001 - UnsupportedAlgorithm (a curve cryptography does not know) is not a ValueError
+        raise ValueError(f"unsupported key in the certificate: {type(e).__name__}") from None
+    return _key_from_object(key, source + " (X.509 certificate; its chain and identity are NOT checked)",
+                            sigstore_keys)
 
 
-def load_public_key(public_key=None, public_key_b64: Optional[str] = None):
+def load_public_key(public_key=None, public_key_b64: Optional[str] = None, sigstore_keys: bool = False):
     """(kind, key, source) for from_dsse: kind "ed25519" (key = base64 of the 32 raw bytes) or "ecdsa-p256" (key = a
     cryptography public key). `public_key`: PEM text or bytes holding exactly one PUBLIC KEY (SPKI) or CERTIFICATE block,
     or DER bytes of either. `public_key_b64`: base64 of a raw 32-byte Ed25519 key (as before 0.12.0) or of a DER SPKI or
-    certificate. Raises ValueError with the reason for anything else."""
+    certificate. `sigstore_keys`: also "ecdsa-p384" and "ecdsa-p521", for interop.sigstore. Raises ValueError with the reason
+    for anything else."""
     if public_key is not None and public_key_b64 is not None:
         raise ValueError("give public_key or public_key_b64, not both")
     if public_key_b64 is not None:
@@ -195,7 +206,7 @@ def load_public_key(public_key=None, public_key_b64: Optional[str] = None):
             raise ValueError("public_key_b64 is not base64") from None
         if len(raw) == 32:
             return ("ed25519", _b64(raw), "caller public_key_b64 (raw Ed25519)")
-        return _key_from_der(raw, "caller public_key_b64")
+        return _key_from_der(raw, "caller public_key_b64", sigstore_keys)
     if isinstance(public_key, str):
         if "-----BEGIN" not in public_key:
             raise ValueError("public_key as text must be PEM (a PUBLIC KEY or CERTIFICATE block)")
@@ -207,7 +218,7 @@ def load_public_key(public_key=None, public_key_b64: Optional[str] = None):
         raise ValueError("public_key must be PEM text or PEM/DER bytes")
     data = bytes(public_key)
     if b"-----BEGIN" not in data:
-        return _key_from_der(data, "caller public_key")
+        return _key_from_der(data, "caller public_key", sigstore_keys)
     blocks = re.findall(rb"-----BEGIN ([A-Z0-9 ]+)-----\r?\n([A-Za-z0-9+/=\r\n]+?)-----END \1-----", data)
     if len(blocks) != 1 or data.count(b"-----BEGIN") != 1:
         raise ValueError("public_key PEM must hold exactly one block")
@@ -218,11 +229,12 @@ def load_public_key(public_key=None, public_key_b64: Optional[str] = None):
         der = base64.b64decode(b"".join(body.split()), validate=True)
     except (ValueError, binascii.Error):
         raise ValueError("public_key PEM body is not base64") from None
-    return _key_from_der(der, "caller public_key")
+    return _key_from_der(der, "caller public_key", sigstore_keys)
 
 
 def _ecdsa_verify(key, sig: bytes, message: bytes) -> bool:
-    """ECDSA P-256 / SHA-256 over `message`; the signature as strict DER or as raw r||s (64 bytes)."""
+    """ECDSA over `message` with the hash of the key's curve (_ECDSA); the signature as strict DER or, as in DSSE's P-256
+    vector, as raw r||s of 64 bytes."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -239,7 +251,7 @@ def _ecdsa_verify(key, sig: bytes, message: bytes) -> bool:
         candidates.append(encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")))
     for c in candidates:
         try:
-            key.verify(c, message, ec.ECDSA(hashes.SHA256()))
+            key.verify(c, message, ec.ECDSA(getattr(hashes, _ECDSA[key.curve.name][1].upper())()))
             return True
         except InvalidSignature:
             continue
@@ -248,7 +260,7 @@ def _ecdsa_verify(key, sig: bytes, message: bytes) -> bool:
 
 def from_dsse(envelope: Dict[str, Any],
               public_key_b64: Optional[str] = None, public_key=None,
-              allow_embedded_key: bool = False) -> Dict[str, Any]:
+              allow_embedded_key: bool = False, sigstore_keys: bool = False) -> Dict[str, Any]:
     """Verify a DSSE envelope and return {verified, identity_verified, error, key_source, payload_type, statement, pack}.
 
     The signature is checked over PAE with the CALLER's key — `public_key` (PEM/DER SPKI or X.509 certificate; 0.12.0)
@@ -267,7 +279,7 @@ def from_dsse(envelope: Dict[str, Any],
     else None — `statement` carries the rest (20/11/2026; until 0.13.0 none of the three was read). The other members
     in-toto spec/v1/statement.md requires are read too (0.14.0): a `subject` that is not an array of objects each
     carrying a `digest`, or a `predicateType` that is not a non-empty string, is `verified: False`; `pack` is None when
-    the predicate is not an object."""
+    the predicate is not an object. `sigstore_keys`: as in load_public_key."""
     def _fail(why):   # a malformed envelope is a verdict, never a traceback (audit V2 #5, 30/09/2026)
         return {"verified": False, "identity_verified": False, "error": why, "payload_type": None, "statement": None,
                 "pack": None}
@@ -297,7 +309,7 @@ def from_dsse(envelope: Dict[str, Any],
     key_error = None
     if public_key is not None or public_key_b64 is not None:
         try:
-            caller_key = load_public_key(public_key, public_key_b64)
+            caller_key = load_public_key(public_key, public_key_b64, sigstore_keys)
         except ValueError as e:
             key_error = str(e)
     verified, key_source, reasons = False, None, []

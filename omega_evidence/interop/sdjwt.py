@@ -368,7 +368,8 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
     chain), with no MD5 or SHA-1 link; the first is not self-signed (HAIP 1.0 §6.1.1) and its keyUsage, when present,
     allows digitalSignature (RFC 5280 §4.2.1.3). Reported, not refused: the anchor itself in x5c (HAIP forbids it to the
     issuer) and an `iss` the certificate does not name (SD-JWT VC -28 §2.5: the Issuer is the subject of the certificate,
-    `iss` is not authenticated). Not checked: revocation."""
+    `iss` is not authenticated), and the certificate's extendedKeyUsage, for which neither HAIP nor SD-JWT VC names a purpose:
+    RFC 5280 §4.2.1.12 leaves it to the caller's policy. Not checked: revocation."""
     if not isinstance(x5c, list) or not 1 <= len(x5c) <= X5C_MAX or not all(isinstance(c, str) for c in x5c):
         raise _Reject(f"x5c: an array of 1 to {X5C_MAX} strings (RFC 7515 §4.1.6)")
     try:
@@ -431,8 +432,12 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
             x509.UniformResourceIdentifier)
     except x509.ExtensionNotFound:
         uris = []
+    try:
+        usage = [o.dotted_string for o in extensions.get_extension_for_class(x509.ExtendedKeyUsage).value]
+    except x509.ExtensionNotFound:
+        usage = None
     return pem, {"subject": subject, "sha256": hashlib.sha256(ders[0]).hexdigest(), "san_uris": uris,
-                 "trust_anchor_in_x5c": any(base64.b64encode(x) in given for x in ders), "revocation": "not checked"}
+                 "trust_anchor_in_x5c": any(base64.b64encode(x) in given for x in ders), "extended_key_usage": usage, "revocation": "not checked"}
 
 
 def _loads(raw: bytes) -> Any:

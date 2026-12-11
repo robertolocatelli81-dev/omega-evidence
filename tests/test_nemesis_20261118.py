@@ -190,6 +190,9 @@ class TestBundle(U.TestSigstoreBundle):
         for mt in sigstore.MEDIA_TYPES:
             b = copy.deepcopy(self.msg)
             b["mediaType"] = mt
+            if sigstore.MEDIA_TYPES[mt] == "0.3":   # 0.16.0: one certificate, not a chain
+                vm = b["verificationMaterial"]
+                vm["certificate"] = vm.pop("x509CertificateChain")["certificates"][0]
             r = self._ok(b)
             self.assertEqual(r["bundle_version"], mt[-8:].split("=")[-1].replace("+json", "")[-3:])
         b = copy.deepcopy(self.msg)

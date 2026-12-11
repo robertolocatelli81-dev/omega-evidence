@@ -48,6 +48,20 @@ Third-party material included in this repository:
   assets and attestations of 24 public GitHub repositories, read from the GitHub API on
   18 November 2026. No attestation, token or artifact of those projects is included:
   the opt-in test downloads them when it runs.
+- tests/fixtures/sigstore_conformance_20261211.json: 49 bundles, their artifact, public keys and trusted roots from
+  test/assets/bundle-verify of sigstore-conformance (https://github.com/sigstore/sigstore-conformance, commit
+  63382bb64ff1050926b7d86b859be95f61995938, 11 December 2026), whose README says "`sigstore-conformance` is licensed
+  under the Apache 2.0 License", and, for the cases that use the public instance, targets/trusted_root.json of
+  root-signing (https://github.com/sigstore/root-signing, commit 76fb086487d6f3777a43a4c058f4f19b8383d7c8), Copyright
+  2021 The Sigstore Authors, Apache-2.0. Changed: joined in one JSON file, member names sorted. The certificates
+  name a GitHub workflow or the machine account of sigstore-conformance, no person; three bundles of that folder whose
+  statement names the repository of a personal account are left out.
+- omega_evidence/interop/sigstore.py reads the field names and follows the rules of the Sigstore Client Spec and Rekor v2
+  spec (https://github.com/sigstore/architecture-docs, commit 82f7d950a04ee4430ba536383efe957e806c0fd0, Community
+  Specification License 1.0), of sigstore_trustroot.proto (https://github.com/sigstore/protobuf-specs, commit
+  835da66e062cca0933341ff85f7cd622528b1786, Apache-2.0), of the entry schemas of https://github.com/sigstore/rekor (commit
+  74ade1158c7debdb838966981d7bfda830d77a1c, Apache-2.0) and of signed-note and tlog-checkpoint
+  (https://github.com/C2SP/C2SP, commit 036496465e60816d209d67dbf550e5f3d7c79d81); no file of those projects is included.
 - tests: test vectors and examples copied from IETF RFCs (Copyright (c) IETF Trust and
   the persons identified as the document authors; BCP 78 and the IETF Trust's Legal
   Provisions): RFC 8032 §7.1 (Ed25519), RFC 7517 Appendix A.1 (an EC public key),
