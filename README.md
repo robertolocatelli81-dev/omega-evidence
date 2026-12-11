@@ -454,7 +454,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.15.1 — security: a TSA chain signed with MD5 or SHA-1 (not released)
+### 0.15.1 — security: a TSA chain signed with MD5 or SHA-1 (11 December 2026)
 
 - A token whose TSA certificate, or an intermediate below the root, is signed with MD5 was `verified: True` with `ca_file`
   (measured on 0.15.0, both forms of `sid`): `openssl ts -verify` and `openssl verify` accept it at the security level they
