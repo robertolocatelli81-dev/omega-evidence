@@ -357,6 +357,9 @@ def signer(exe: str, facts: Dict, tmp: str, timeout: int, run: Callable,
     return None
 
 
+ANCHOR_PATHS = 256   # the paths anchors_above tries, at most: cross-signed CAs multiply them
+
+
 def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, timeout: int, run: Callable,
                   write: Callable[[str, bytes], None]) -> Optional[str]:
     """0.16.0: the file of one path of certificates of `ca_file` from `cert` (a PEM path) to a root, the shortest, through
@@ -381,22 +384,26 @@ def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, 
     if verify(ca_file, cert, partial + opts) not in (0, 2):
         return None   # exit 1: openssl cannot load the file (a damaged block in it); 0 and 2 are its answers
     one, child, path = (os.path.join(tmp, n) for n in ("anchor_one.pem", "anchor_below.pem", "anchors.pem"))
-    found: List[bytes] = []
-    todo: List[List[bytes]] = [[]]   # the paths up from `cert`, the shortest first
-    while todo:
-        below = todo.pop(0)
-        if below:
-            write(child, below[-1] + b"\n")
-        for c in pems:
-            if c in found:
+    signers: Dict[Optional[bytes], List[bytes]] = {}   # of `cert` (None), and of each anchor reached
+    todo: List[List[bytes]] = [[]]   # the paths up from `cert`, the shortest first; `todo` grows while it is read
+    for below in todo:
+        top = below[-1] if below else None
+        if top not in signers:
+            if top:
+                write(child, top + b"\n")
+            signers[top] = []
+            for c in dict.fromkeys(pems):
+                write(one, c + b"\n")
+                if verify(one, child if top else cert, partial + (above if top else opts)) == 0:
+                    signers[top].append(c)
+        # every path, not the first to each anchor: a pathlen or a name constraint below can refuse one and not the other
+        for c in signers[top]:
+            if c in below or len(todo) > ANCHOR_PATHS:
                 continue
-            write(one, c + b"\n")
-            if verify(one, child if below else cert, partial + (above if below else opts)) == 0:
-                found.append(c)
-                todo.append(below + [c])
-                write(path, b"\n".join(below + [c]) + b"\n")
-                if verify(path, cert, opts) == 0:   # the path ends at a root
-                    return path if len(below) + 1 < len(pems) else None
+            todo.append(below + [c])
+            write(path, b"\n".join(below + [c]) + b"\n")
+            if verify(path, cert, opts) == 0:   # the path ends at a root
+                return path if len(below) + 1 < len(pems) else None
     return None
 
 

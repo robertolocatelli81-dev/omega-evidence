@@ -466,8 +466,8 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - `ca_file` with two CAs of one name, and a TSA certificate without authorityKeyIdentifier: a valid token was refused
   depending on the order of the file, because openssl builds the chain on one certificate of the issuer's name only. A
   refused chain is now checked again on one path of certificates of the file, from the TSA certificate to a root, so the
-  order of the file no longer decides, also with two certificates of one CA of which one leads to no root of the file or
-  is signed with SHA-1 (two certificates of one name inside the token still can); a chain that ends at no root of the
+  order of the file no longer decides, also with two certificates of one CA of which one leads to no root of the file,
+  is signed with SHA-1, or has a limit (pathlen, name constraints) that the other has not; at most 256 paths are tried (two certificates of one name inside the token still can); a chain that ends at no root of the
   file is refused as before. A refusal costs one or more runs of openssl for
   each certificate of the file, when it holds more than one. A file with a `TRUSTED CERTIFICATE` block (openssl's trust
   settings, `openssl x509 -addreject`) is checked once, as openssl reads it: a certificate it rejects stays rejected, and

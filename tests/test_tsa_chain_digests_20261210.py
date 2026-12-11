@@ -20,7 +20,9 @@ from omega_evidence import timestamp as T  # noqa: E402
 
 EXT = ("[ x_ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\nsubjectKeyIdentifier = none\n"
        "authorityKeyIdentifier = none\n[ x_tsa ]\nextendedKeyUsage = critical,timeStamping\nbasicConstraints = CA:FALSE\n"
-       "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = none\n")
+       "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = none\n"
+       "[ x_ca0 ]\nbasicConstraints = critical,CA:TRUE,pathlen:0\nkeyUsage = critical,keyCertSign\nsubjectKeyIdentifier = none\n"
+       "authorityKeyIdentifier = none\n")
 
 
 @unittest.skipUnless(K.EXE, "needs openssl")
@@ -137,6 +139,18 @@ class ChainDigestsAndOrder(unittest.TestCase):
                    self.p(twin + ".crt"))
             self.check("other", ["sub", twin, "root"], True, chain=1)
         self.check("other", ["weak", "root"], False)
+
+    def test_a_limit_of_one_of_two_certificates_of_one_ca(self):
+        """the pathlen of one certificate of `sub` refuses a path that the other allows: no order of the file decides"""
+        self.cert("root", "r", "x_ca")
+        self.cert("sub", "s", "x_ca", "root")
+        K._run(K.EXE, "x509", "-req", "-in", self.p("sub.csr"), "-CA", self.p("root.crt"), "-CAkey", self.p("root.key"), "-set_serial",
+               "8", "-sha256", "-days", "2", "-extfile", self.p("ext.cnf"), "-extensions", "x_ca0", "-out", self.p("short.crt"))
+        self.cert("low", "l", "x_ca", "sub")
+        self.cert("tsa", "t", "x_tsa", "low")
+        self.cert("other", "o", "x_ca")                       # the token does not carry `low`
+        self.check("other", ["root", "short", "low"], False, key_id=False)
+        self.check("other", ["root", "sub", "short", "low"], True, chain=1, key_id=False)
 
     def test_an_openssl_that_checks_nothing_gives_no_verdict(self):
         """exit 0 without a word, as LibreSSL 4.4.1 on a configuration of OpenSSL 3; a configuration or a library missing;
