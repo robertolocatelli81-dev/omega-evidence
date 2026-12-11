@@ -77,6 +77,8 @@ def _run_openssl(cmd, **kw):
         raise _not_run("cannot run openssl here", OSError(f"no answer within {e.timeout:g} s")) from e
     except OSError as e:
         raise _not_run("cannot run openssl here", e) from e
+    if r.returncode < 0 or (os.name == "nt" and r.returncode >= 0xC0000000):   # on Windows a crash is an NTSTATUS exit code
+        raise _not_run("cannot run openssl here", OSError(f"it ended by a crash ({r.returncode})"))
     err = r.stderr or b""
     if _UNKNOWN_OPTION.match(err.encode("utf-8", "replace") if isinstance(err, str) else err):   # 0.15.1
         raise _not_run("cannot run openssl here", OSError("it does not know an option of this check (OpenSSL 3.0 or later "

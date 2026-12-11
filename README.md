@@ -472,8 +472,8 @@ very function registered) the layer is reported present-but-unverifiable (never 
   and a certificate whose `-----BEGIN` line does not start its line is no anchor, as before.
 - A certificate of `ca_file` that is not a self-signed root is a link like the others: an intermediate, or the TSA
   certificate itself, signed with MD5 or SHA-1 is refused also when the file holds it.
-- An openssl that does not know an option of the check (LibreSSL, OpenSSL 1.1.1) raises `CheckNotRun`: no verdict on the
-  token. OpenSSL 1.1.1 accepts a SHA-1 signature at `-auth_level 1` (measured with 1.1.1w), so `ts -verify` also gets
+- An openssl that does not know an option of the check (LibreSSL, OpenSSL 1.1.1), or that ends by a crash, raises
+  `CheckNotRun`: no verdict on the token (until 0.15.0 `verified: False`). OpenSSL 1.1.1 accepts a SHA-1 signature at `-auth_level 1` (measured with 1.1.1w), so `ts -verify` also gets
   `-propquery ""`, which only OpenSSL 3.0 or later knows and which changes nothing there.
 - OpenSSL as AlmaLinux and Fedora package it (Red Hat's crypto-policies) lets the system's policy allow SHA-1: after `update-crypto-policies --set LEGACY` on AlmaLinux
   9.9 (OpenSSL 3.5.9), and by default on Fedora 40 (3.2.4), a certificate signed with SHA-1 is still accepted; one signed

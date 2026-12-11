@@ -139,6 +139,22 @@ class ChainDigestsAndOrder(unittest.TestCase):
         with mock.patch.object(T.subprocess, "run", old), self.assertRaises(T.CheckNotRun):
             T.verify(b64, K.DIGEST, ca_file=lab.j("ca.crt"))
 
+    def test_an_openssl_that_crashes_gives_no_verdict(self):
+        """up to 0.15.0 a valid token was `verified: False` when openssl was killed"""
+        real = subprocess.run
+        lab = K.Lab(self.d, "lab")
+        b64 = base64.b64encode(lab.tsr()).decode()
+        self.assertTrue(T.verify(b64, K.DIGEST, ca_file=lab.j("ca.crt"))["verified"])
+
+        def dead(code):
+            return lambda argv, *a, **k: (subprocess.CompletedProcess(argv, code, stdout="", stderr="") if "-verify" in argv
+                                          else real(argv, *a, **k))
+        with mock.patch.object(T.subprocess, "run", dead(-11)), self.assertRaises(T.CheckNotRun):
+            T.verify(b64, K.DIGEST, ca_file=lab.j("ca.crt"))
+        with mock.patch.object(T.subprocess, "run", dead(0xC0000005)), mock.patch.object(T.os, "name", "nt"), \
+                self.assertRaises(T.CheckNotRun):
+            T._run_openssl(["openssl", "ts", "-verify"])
+
     def test_an_openssl_without_the_option_gives_no_verdict(self):
         # LibreSSL (apps.c), OpenSSL 3 and 4, OpenSSL 1.1.1w (two forms, by command)
         for err in (b"unknown option '-auth_level'\n", b"ts: Unknown option: -auth_level\n", b"verify: Option unknown option -no-CAstore\n",
