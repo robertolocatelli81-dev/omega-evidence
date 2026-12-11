@@ -79,7 +79,7 @@ def _run_openssl(cmd, **kw):
         raise _not_run("cannot run openssl here", e) from e
     if r.returncode < 0 or (os.name == "nt" and r.returncode >= 0xC0000000):   # on Windows a crash is an NTSTATUS exit code
         raise _not_run("cannot run openssl here", OSError(f"it ended by a crash ({r.returncode})"))
-    why = _no_verdict(cmd[1:], r.returncode, r.stdout, r.stderr)   # 0.15.1
+    why = _no_verdict(cmd[1:], r.returncode, r.stdout, r.stderr)   # 0.16.0
     if why is not None:
         raise _not_run("openssl gave no verdict here", OSError(why))
     return r
@@ -91,7 +91,7 @@ _USAGE = re.compile(rb"(?:(?:WARNING: can't open config file|ERROR: ld\.so): [^\
 
 
 def _no_verdict(args: List[str], rc: int, out, err) -> Optional[str]:
-    """0.15.1: why an openssl that ended with an exit code checked nothing, or None when it answered. Exit 0 is no acceptance
+    """0.16.0: why an openssl that ended with an exit code checked nothing, or None when it answered. Exit 0 is no acceptance
     without the words: LibreSSL 4.4.1 with OPENSSL_CONF on the configuration of OpenSSL 3 does nothing and exits 0 for
     every command (omega-nucleo-comune 0.3.0, rule "A check by openssl")."""
     out, err = ((x.encode("utf-8", "replace") if isinstance(x, str) else x or b"").replace(b"\r\n", b"\n") for x in (out, err))
@@ -640,7 +640,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
         if when is not None:
             opts += ["-attime", str(when)]
 
-        def ts_verify(anchors: str):   # -auth_level 1 (0.15.1): no certificate of the chain signed with MD5 or SHA-1
+        def ts_verify(anchors: str):   # -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
             # -propquery "": OpenSSL 1.1.1 accepts SHA-1 at level 1 and does not know this option
             return _run_openssl([exe, "ts", "-verify", "-auth_level", "1", "-propquery", "", "-in", tsr, "-digest",
                                  expected_digest_hex.lower(), "-CAfile", anchors] + opts, capture_output=True, text=True, timeout=timeout)

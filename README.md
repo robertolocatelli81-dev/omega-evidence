@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.15.1
+pip install omega-evidence==0.16.0
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.15.1
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.16.0
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -42,7 +42,7 @@ the index links carry `#sha256=` fragments, so pip verifies every download.
 | `verifier` | One offline verifier with **graduated authenticity** |
 | `interop.dsse` | A pack as a DSSE envelope over an in-toto Statement v1 (Ed25519), and the check of DSSE envelopes made by others: Ed25519 or ECDSA P-256 / SHA-256, with a public key or an X.509 certificate the caller gives (0.12.0) |
 | `interop.sigstore` | Reads a sigstore bundle v0.1–v0.3 (GitHub artifact attestations are such bundles) and checks offline the signature, the artifact digest and the RFC 3161 tokens; what it does not check — the chain to Fulcio, the identity, Rekor, the validity window a trusted root gives each TSA — is listed in every result (0.12.0) |
-| `interop.sdjwt` | SD-JWT (RFC 9901) issue / verify, SD-JWT VC issuer JWS in EdDSA or ES256, Key Binding JWT |
+| `interop.sdjwt` | SD-JWT (RFC 9901) issue / verify, SD-JWT VC issuer JWS in EdDSA or ES256, the issuer key from the `x5c` chain under the caller's CA certificates (0.16.0), Key Binding JWT |
 | `interop.aat` | Export/verify **Agent Audit Trail** chains (draft-sharif-agent-audit-trail-**04**): JCS hash chain, record phases, §7 detail fields, ES256 / ML-DSA-65 / hybrid signatures resolved by RFC 7638 thumbprint, Merkle epochs (RFC 6962), tombstones, session close, JSONL/CSV |
 
 ## Graduated authenticity
@@ -391,20 +391,21 @@ co-signature — since 0.7.0 **ML-DSA-65 (FIPS 204)** built in through `cryptogr
 through an external liboqs backend; any PQ scheme is admitted only by a known-answer-test gate (the built-in
 ML-DSA backend must pass the NIST ACVP sigVer vectors shipped in `pqbackends/vectors/` before it is registered) —
 no home-grown PQ crypto; SD-JWT (RFC 9901) issue/verify, and since 0.12.0 the issuer JWS of an SD-JWT VC: `typ`
-"dc+sd-jwt" (draft-ietf-oauth-sd-jwt-vc-27 §2.2.1, compared as RFC 7515 §4.1.9 says) and ES256 on P-256 (RFC 7518
+"dc+sd-jwt" (draft-ietf-oauth-sd-jwt-vc-28 §2.2.1, compared as RFC 7515 §4.1.9 says) and ES256 on P-256 (RFC 7518
 §3.4; OpenID4VC High Assurance Interoperability Profile 1.0, Final, 24 December 2025, §7: issuers, verifiers and
 wallets MUST at least support ES256 to validate the objects that section lists, for a verifier the presentation's
 signature, such as the KB-JWT of an SD-JWT VC, and status information) besides EdDSA/Ed25519, each algorithm bound to
 one curve (RFC 9864), and the Key
 Binding JWT of an SD-JWT+KB (RFC 9901 §7.3: holder key from `cnf.jwk`, `typ` "kb+jwt", signature, `iat` window, `aud`
 and `nonce` given by the caller, `sd_hash`), required whenever the credential carries `cnf` as HAIP 1.0 §6.1.1.1 asks,
-unless the caller's policy says otherwise. The claims SD-JWT VC -27 §2.2.2.3 keeps out of Disclosures (`iss`, `nbf`,
+unless the caller's policy says otherwise. The claims SD-JWT VC -28 §2.2.2.3 keeps out of Disclosures (`iss`, `nbf`,
 `exp`, `cnf`, `vct`, `vct#integrity`, `aka_vcts`, `status`, and their subclaims) are refused in a presented Disclosure,
 and `issue()` does not write one; a Disclosure the holder withholds is invisible to any verifier, so with a credential
 from an issuer that put `cnf` or `exp` in one, only `require_key_binding=True`, or `expected_aud` / `expected_nonce`
 given (0.14.0), makes Key Binding certain.
-Not covered: the issuer's key resolution from the `x5c` chain that HAIP
-1.0 §6.1.1 mandates (the caller supplies the issuer key), the SD-JWT VC claims `vct` and `status`, and eIDAS
+The issuer key is the one the caller supplies or, since 0.16.0, the one of the `x5c` header, whose chain HAIP 1.0 §6.1.1
+requires: `verify(token, x5c_trust_anchors="ca.pem")` checks it with `openssl` up to a CA certificate of the caller's file.
+Not covered: revocation of those certificates, the SD-JWT VC claims `vct` and `status`, and eIDAS
 qualification. So this is not a complete EUDI / HAIP verifier. PII-free by design
 (salted per-record digests, no linkability).
 
@@ -454,7 +455,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.15.1 — security: a TSA chain signed with MD5 or SHA-1 (11 December 2026)
+### 0.16.0 — security: a TSA chain signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (11 December 2026)
 
 - A token whose TSA certificate, or an intermediate below the root, is signed with MD5 was `verified: True` with `ca_file`
   (measured on 0.15.0, both forms of `sid`): `openssl ts -verify` and `openssl verify` accept it at the security level they
@@ -486,6 +487,17 @@ very function registered) the layer is reported present-but-unverifiable (never 
   the 50.0.0 this package requires): `available()` answered true, and `verify_fn` and the AAT reader took a valid
   ML-DSA-65 signature as an invalid one (the pack verifier did not register the layer: its known-answer gate failed).
   It is now not available, as without the module (`tests/test_no_ml_dsa_20261211.py`).
+- **New: the issuer key of an SD-JWT VC from its `x5c` header** (OpenID4VC HAIP 1.0 §6.1.1, which every verifier must
+  support; draft-ietf-oauth-sd-jwt-vc-28 §2.5): `sdjwt.verify(token, x5c_trust_anchors="ca.pem")` in place of the issuer key.
+  The chain is checked by `openssl verify` at `now` up to a certificate of that file, which alone is trusted, without
+  openssl's default store and without MD5 or SHA-1 links; each certificate must certify the one before it (RFC 7515 §4.1.6);
+  a self-signed signing certificate, or one whose keyUsage has no digitalSignature, is refused. The result's
+  `issuer_certificate` names the subject, which is the Issuer, and says whether `iss` is a URI of the certificate
+  (`iss_in_san_uri`: `iss` is not authenticated by this mechanism), whether the trust anchor is in `x5c`, which HAIP forbids
+  to the issuer (reported, not refused), and that revocation was not checked. Without `openssl` or `cryptography`:
+  `verified: None`. Measured on chains made by the tests (`tests/test_sdjwt_x5c_20261211.py`, 9 tests), not on a
+  credential of a real issuer. With a key given, as before, `x5c` is not read. Two keys or none is a `ValueError`.
+- The SD-JWT VC draft cited is -28 (30 November 2026): its rules used here (§2.2.1, §2.2.2.3) are those of -27.
 - Tests: `tests/test_tsa_chain_digests_20261210.py`, 9 tests (seven fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
   Linux and Windows on ARM64, macOS 15 and macOS on Intel; `ruff` for unused imports and names and syntax errors.
 

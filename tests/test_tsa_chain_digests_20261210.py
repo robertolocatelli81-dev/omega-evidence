@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright 2026 Roberto Locatelli — Apache-2.0
-"""0.15.1: no certificate of a TSA chain signed with MD5 or SHA-1, and the order of the certificates of `ca_file` decides
+"""0.16.0: no certificate of a TSA chain signed with MD5 or SHA-1, and the order of the certificates of `ca_file` decides
 nothing; both forms of `sid`, and the signer's chain of extract_validation_material. Positive control, measured on
 0.15.0: MD5 and SHA-1 were `verified: True`, and a valid token was `verified: False` when another CA of the same name
 came first."""

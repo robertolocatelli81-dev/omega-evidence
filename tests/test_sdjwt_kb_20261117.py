@@ -151,7 +151,7 @@ class TestKeyBinding(unittest.TestCase):
         self.assertIs(r["verified"], False)
 
     def test_claims_kept_in_clear(self):
-        """SD-JWT VC -27 §2.2.2.3: iss, nbf, exp, cnf, vct, vct#integrity, aka_vcts, status (and their subclaims) are
+        """SD-JWT VC -28 §2.2.2.3: iss, nbf, exp, cnf, vct, vct#integrity, aka_vcts, status (and their subclaims) are
         never in Disclosures. A cnf or exp in a Disclosure can be withheld by whoever presents the token (then no Key
         Binding is required and no expiry applied: measured on this tree before the rule), so a presented one is refused,
         and issue() does not write one."""

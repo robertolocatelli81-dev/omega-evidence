@@ -2,7 +2,7 @@
 # Copyright 2026 Roberto Locatelli — Apache-2.0
 """interop.sdjwt.verify (0.12.0): the issuer JWS of an SD-JWT VC in ES256 and its `typ`.
 
-An SD-JWT VC carries `typ` "dc+sd-jwt" (draft-ietf-oauth-sd-jwt-vc-27 §2.2.1), and OpenID4VC HAIP 1.0 (Final) §7 requires
+An SD-JWT VC carries `typ` "dc+sd-jwt" (draft-ietf-oauth-sd-jwt-vc-28 §2.2.1), and OpenID4VC HAIP 1.0 (Final) §7 requires
 issuers, verifiers and wallets to support ES256. Until
 0.11.4 verify() accepted only EdDSA and did not read `typ`. Positive control: the ES256 SD-JWT VC below is refused by
 0.11.4 (measured on the tag v0.11.4 with this file: `verified: False`, "alg must be EdDSA") and accepted now.

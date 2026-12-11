@@ -359,7 +359,7 @@ def signer(exe: str, facts: Dict, tmp: str, timeout: int, run: Callable,
 
 def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, timeout: int, run: Callable,
                   write: Callable[[str, bytes], None]) -> Optional[str]:
-    """0.15.1: the file of one path of certificates of `ca_file` from `cert` (a PEM path) to a root, the shortest, through
+    """0.16.0: the file of one path of certificates of `ca_file` from `cert` (a PEM path) to a root, the shortest, through
     the `-untrusted` ones of `opts`; None when there is none to try. openssl builds a chain on one certificate of the
     issuer's name, and which one is not the order given on every system: with two CAs of one name and no
     authorityKeyIdentifier, or two certificates of one CA, a valid token was refused in one order. No verdict is given here: the caller
@@ -412,7 +412,7 @@ def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, tim
     write(up, b"".join(_pem(c) for c in facts["certificates"]) + untrusted_pem)
     when = [] if at_time is None else ["-attime", str(at_time)]
 
-    def verify(anchors: str):   # -auth_level 1 (0.15.1): no certificate of the chain signed with MD5 or SHA-1
+    def verify(anchors: str):   # -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
         return run([exe, "verify", "-auth_level", "1", "-purpose", "timestampsign", "-CAfile", anchors, "-no-CApath",
                     "-no-CAstore", "-untrusted", up] + when + [sp], capture_output=True, timeout=timeout)
     p = verify(ca_file)

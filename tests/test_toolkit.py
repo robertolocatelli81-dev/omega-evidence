@@ -3448,7 +3448,7 @@ class TestSDJWTIssueRefuses(unittest.TestCase):
             r = sdjwt.verify(sdjwt.issue({"n": 1}, self.i, plain_claims=plain), self.pk, now=1000)
             self.assertFalse(r["verified"]); self.assertIn("is not a finite number", r["error"])
         # P4, revised in 0.12.0: an exp in a Disclosure could be withheld (the token then verified with no expiry);
-        # SD-JWT VC -27 §2.2.2.3 keeps it in clear, so issue() refuses it (tests/test_sdjwt_kb_20261117.py: verify())
+        # SD-JWT VC -28 §2.2.2.3 keeps it in clear, so issue() refuses it (tests/test_sdjwt_kb_20261117.py: verify())
         with self.assertRaises(ValueError):
             sdjwt.issue({"n": 1, "exp": "x"}, self.i)
         for big in (b"1e400", b"-1e400"):                                                # parses to +-inf: never a valid time

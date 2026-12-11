@@ -24,7 +24,7 @@ leaking.
 issue() writes top-level, selectively disclosable claims in the RFC 9901 wire format below (no decoy digests, no
 nested or array-element Disclosures) and refuses names RFC 9901 §4.1 / §4.2.1 forbid; verify() applies §7.1 (see its
 docstring for what is left to the caller or not implemented) and, since 0.12.0, the JOSE header of an SD-JWT VC
-(draft-ietf-oauth-sd-jwt-vc-27 §2.2.1: `typ` "dc+sd-jwt", compared as RFC 7515 §4.1.9 says) and the issuer signature
+(draft-ietf-oauth-sd-jwt-vc-28 §2.2.1: `typ` "dc+sd-jwt", compared as RFC 7515 §4.1.9 says) and the issuer signature
 in ES256 (ECDSA on P-256 with SHA-256, RFC 7518 §3.4; OpenID4VC HAIP 1.0, Final, §7: issuers, verifiers and wallets
 MUST at least support it) as well as EdDSA/Ed25519,
 each algorithm bound to one curve (RFC 9864):
@@ -35,7 +35,8 @@ each algorithm bound to one curve (RFC 9864):
 
 Scope: the SD-JWT wire format, the SD-JWT VC header (`typ`), the issuer signature and, since 0.12.0, the Key Binding
 JWT of an SD-JWT+KB (RFC 9901 §7.3; required when the credential carries `cnf`, HAIP 1.0 §6.1.1.1). It is NOT an
-eIDAS-qualified credential; the issuer key is the caller's (no x5c resolution, HAIP 1.0 §6.1.1); `vct` and `status`
+eIDAS-qualified credential; the issuer key is the caller's or, since 0.16.0, the one of the `x5c` header under trust
+anchors the caller gives (HAIP 1.0 §6.1.1; SD-JWT VC -28 §2.5; certificate revocation is not checked); `vct` and `status`
 are not checked; issue() puts `vct` only if the caller passes it in `plain_claims` and writes no KB-JWT (a holder
 does). The digests
 are recomputed per-spec (sha-256), NOT reused from attestation.py's sha3 digests.
@@ -49,24 +50,30 @@ import re
 import hashlib
 import json
 import math
+import os
 import secrets
+import shutil
+import tempfile
 import time
 from typing import Any, Dict, List, Optional
 
+from .._tsa_keyid import anchors_above
 from ..ledger import loads_bounded
 from ..signing import Identity, verify_signature
+from ..timestamp import CheckNotRun, _not_run, _run_openssl
 
 JWS_TYP = "dc+sd-jwt"
 SD_ALG = "sha-256"
 KB_TYP = "kb+jwt"          # RFC 9901 §4.3
 KB_MAX_AGE = 300           # seconds a KB-JWT's iat may lie in the past (§7.3 step 5.e: "an acceptable window"; a choice)
 KB_CLOCK_SKEW = 60         # seconds it may lie in the future
+X5C_MAX = 10               # certificates in one x5c header (a choice)
 # 0.12.0: each JWS algorithm accepted here, bound to the one key type it verifies with. ES256 is ECDSA on P-256 with
 # SHA-256 (RFC 7518 §3.4); "Ed25519" is the fully specified name and "EdDSA" the polymorphic one, deprecated by RFC 9864
 # §2.2 and held here to Ed25519 only. Any other "alg" is refused (never "none", RFC 8725 §3.2).
 ALG_KEY = {"ES256": "P-256", "Ed25519": "Ed25519", "EdDSA": "Ed25519"}
 _ASCII_LOWER = {c: c + 32 for c in range(0x41, 0x5B)}
-# SD-JWT VC -27 §2.2.2.3: these registered claims, "including any of their subclaims", "MUST NOT be included in
+# SD-JWT VC -28 §2.2.2.3: these registered claims, "including any of their subclaims", "MUST NOT be included in
 # Disclosures". A verifier sees only the Disclosures presented: a cnf or exp an issuer put in a Disclosure can be withheld
 # by whoever presents the token, and then neither Key Binding (required by cnf) nor the expiry is applied. So issue()
 # refuses them as selectively disclosable, and verify() refuses a presented Disclosure of one (SD-JWT VC typ only).
@@ -233,7 +240,7 @@ def issue(claims: Dict[str, Any], identity: Identity,
             rule = "§4.1.1: _sd_alg stays at the top level, in clear" if name == "_sd_alg" else "§4.2.1"
             raise ValueError(f"claim name {name!r} cannot be selectively disclosed (RFC 9901 {rule})")
         if name in SD_JWT_VC_IN_CLEAR:   # issue() writes typ dc+sd-jwt: an SD-JWT VC
-            raise ValueError(f"claim name {name!r} cannot be selectively disclosed in an SD-JWT VC (SD-JWT VC -27 §2.2.2.3)")
+            raise ValueError(f"claim name {name!r} cannot be selectively disclosed in an SD-JWT VC (SD-JWT VC -28 §2.2.2.3)")
     cnf = plain.get("cnf")
     if isinstance(cnf, dict) and isinstance(cnf.get("jwk"), dict) and any(m in cnf["jwk"] for m in _PRIVATE_JWK_MEMBERS):
         raise ValueError("cnf.jwk holds a private or symmetric key member: the holder's public key goes there "
@@ -274,14 +281,15 @@ def present(sdjwt: str, disclose: List[str]) -> str:
     return jws + "~" + "".join(d + "~" for d in keep)
 
 
-def verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float] = None,
+def verify(sdjwt: str, issuer_public_key_b64: Any = None, now: Optional[float] = None,
            expected_typ: str = JWS_TYP, require_key_binding: Optional[bool] = None,
            expected_aud: Optional[str] = None, expected_nonce: Optional[str] = None,
-           kb_max_age: int = KB_MAX_AGE, kb_clock_skew: int = KB_CLOCK_SKEW) -> Dict[str, Any]:
+           kb_max_age: int = KB_MAX_AGE, kb_clock_skew: int = KB_CLOCK_SKEW,
+           x5c_trust_anchors: Optional[str] = None) -> Dict[str, Any]:
     """Verify an SD-JWT per RFC 9901 §7.1 and return {verified, header, plain_claims, disclosed_claims,
     undisclosed_digests, processed_payload}. `verified` is True only if every step holds: the JOSE header
     (check_jose_header: no `crit`, `alg` ES256, Ed25519 or EdDSA, never "none"; `typ` equal to `expected_typ`, by default
-    "dc+sd-jwt" of SD-JWT VC -27 §2.2.1, compared as RFC 7515 §4.1.9 says; since 0.12.0, before which only EdDSA was
+    "dc+sd-jwt" of SD-JWT VC -28 §2.2.1, compared as RFC 7515 §4.1.9 says; since 0.12.0, before which only EdDSA was
     accepted and `typ` not read), the issuer key of the kind the algorithm names (ALG_KEY: a P-384 key under ES256 is
     refused; `issuer_public_key_b64` is the base64 of a raw Ed25519 key as before, a PEM public key or a JWK) and its
     signature, `_sd_alg` sha-256 (the default when absent, §4.1.1), every Disclosure of the right
@@ -295,7 +303,7 @@ def verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float] = None,
     HAIP 1.0 §6.1.1.1: a credential with holder binding is presented with a KB-JWT) or when the caller gives
     `expected_aud` or `expected_nonce` (0.14.0: the caller's policy asks for a check they only make sense in), not
     required otherwise; with the
-    SD-JWT VC `typ`, a presented Disclosure of a claim SD-JWT VC -27 §2.2.2.3 keeps in clear (SD_JWT_VC_IN_CLEAR: cnf,
+    SD-JWT VC `typ`, a presented Disclosure of a claim SD-JWT VC -28 §2.2.2.3 keeps in clear (SD_JWT_VC_IN_CLEAR: cnf,
     exp, nbf, ...) or of one of their subclaims is a reject, and one the holder withholds cannot be seen here. Required
     and absent → rejected (step 2). Required: the holder key is `cnf.jwk` (RFC 7800 §3.2; P-256 or Ed25519, bound to the
     KB-JWT's `alg` as for the issuer), the KB-JWT header passes check_jose_header with `typ` "kb+jwt", its signature
@@ -306,8 +314,11 @@ def verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float] = None,
     a KB-JWT is never accepted unchecked). The result carries `key_binding`: "verified" or "not_required", and
     `reserved_names_in_clear` ({name: count}; 0.12.0) when the payload holds a `...` key that conveys no digest or an
     `_sd_alg` below the top level — RFC 9901 §4.1 item 7 and §4.1.1 forbid them to the issuer, §7.1 names no rejection.
+    Issuer key from the header (0.16.0; HAIP 1.0 §6.1.1, SD-JWT VC -28 §2.5): `x5c_trust_anchors`, the path of a PEM file
+    of CA certificates, in place of `issuer_public_key_b64` (one of the two, ValueError otherwise: the caller's policy
+    picks the mechanism, never the token). See _x5c_key; the result carries `issuer_certificate`.
     Left to the caller or not implemented: that the key belongs to the Issuer (step 2.c), which is the caller's choice
-    of `issuer_public_key_b64` (HAIP 1.0 §6.1.1 resolves it from the x5c chain, not implemented here); `aud` and which
+    of `issuer_public_key_b64` or of the anchors; `aud` and which
     validity claims of the credential are required (step 6, §9.7); the SD-JWT VC claims `vct` and `status`. Stricter than §7.1, and declared: the same Disclosure presented twice
     is a reject. ES256 needs the `cryptography` package: without it, an ES256 token is `verified: None` (not checked
     here), never False."""
@@ -323,15 +334,24 @@ def verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float] = None,
             raise ValueError(f"{name}: a non-negative integer of seconds")
     if require_key_binding is True and (expected_aud is None or expected_nonce is None):
         raise ValueError("require_key_binding=True needs expected_aud and expected_nonce (RFC 9901 §7.3 step 5.f)")
+    if (issuer_public_key_b64 is None) == (x5c_trust_anchors is None):
+        raise ValueError("one of issuer_public_key_b64 and x5c_trust_anchors")
+    if x5c_trust_anchors is not None:
+        x5c_trust_anchors = os.fspath(x5c_trust_anchors)
+        with open(x5c_trust_anchors, "rb") as f:      # the caller's file: not readable is an error here, not a verdict
+            if b"-----BEGIN " not in f.read():
+                raise ValueError("x5c_trust_anchors: no PEM certificate in the file")
     kb = {"required": require_key_binding, "aud": expected_aud, "nonce": expected_nonce,
           "max_age": kb_max_age, "skew": kb_clock_skew}
     try:
-        return _verify(sdjwt, issuer_public_key_b64, now, expected_typ, kb)
+        return _verify(sdjwt, issuer_public_key_b64, now, expected_typ, kb, x5c_trust_anchors)
     except _Reject as e:
         return {"verified": False, "error": str(e), "disclosed_claims": {}}
     except _NoBackend:
-        return {"verified": None, "error": "ES256 or a PEM key needs the cryptography package: not checked here",
+        return {"verified": None, "error": "ES256, a PEM key or x5c needs the cryptography package: not checked here",
                 "disclosed_claims": {}}
+    except CheckNotRun as e:
+        return {"verified": None, "error": f"the x5c chain was not checked here: {e}", "disclosed_claims": {}}
     except (ValueError, TypeError, AttributeError, KeyError, RecursionError) as e:
         # a malformed token is a verdict, never a traceback (audit V2 #4, 30/09/2026)
         return {"verified": False, "error": f"malformed SD-JWT: {type(e).__name__}", "disclosed_claims": {}}
@@ -341,6 +361,80 @@ class _Reject(Exception):
     pass
 
 
+def _x5c_key(x5c: Any, anchors: str, now: float):
+    """(issuer public key as PEM, facts of its certificate) from the `x5c` header (RFC 7515 §4.1.6), or _Reject. The first
+    certificate holds the key; each following one certifies the one before it; the chain is checked by `openssl verify` at
+    `now` (RFC 5280) up to a certificate of `anchors`, which alone are trusted (an intermediate CA given there ends the
+    chain), with no MD5 or SHA-1 link; the first is not self-signed (HAIP 1.0 §6.1.1) and its keyUsage, when present,
+    allows digitalSignature (RFC 5280 §4.2.1.3). Reported, not refused: the anchor itself in x5c (HAIP forbids it to the
+    issuer) and an `iss` the certificate does not name (SD-JWT VC -28 §2.5: the Issuer is the subject of the certificate,
+    `iss` is not authenticated). Not checked: revocation."""
+    if not isinstance(x5c, list) or not 1 <= len(x5c) <= X5C_MAX or not all(isinstance(c, str) for c in x5c):
+        raise _Reject(f"x5c: an array of 1 to {X5C_MAX} strings (RFC 7515 §4.1.6)")
+    try:
+        from cryptography import x509
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives import serialization
+    except ImportError as e:
+        raise _NoBackend from e
+    try:
+        ders = [base64.b64decode(c, validate=True) for c in x5c]         # standard base64, not base64url
+        certs = [x509.load_der_x509_certificate(d) for d in ders]
+        leaf = certs[0]
+        extensions = leaf.extensions
+        pem = leaf.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+        subject = leaf.subject.rfc4514_string()
+    except Exception as e:  # noqa: BLE001 - whatever the parser says of the token's certificate is a refusal
+        raise _Reject(f"x5c: not a list of X.509 certificates in base64 DER ({type(e).__name__})") from None
+
+    def issued(child, parent) -> bool:
+        try:
+            child.verify_directly_issued_by(parent)
+            return True
+        except (ValueError, TypeError, InvalidSignature, UnsupportedAlgorithm):
+            return False
+    if issued(leaf, leaf):
+        raise _Reject("x5c: the signing certificate is self-signed (HAIP 1.0 §6.1.1)")
+    if not all(issued(a, b) for a, b in zip(certs, certs[1:])):
+        raise _Reject("x5c: a certificate does not certify the one before it (RFC 7515 §4.1.6)")
+    try:
+        if not extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature:
+            raise _Reject("x5c: keyUsage of the signing certificate has no digitalSignature (RFC 5280 §4.2.1.3)")
+    except x509.ExtensionNotFound:
+        pass
+    exe = shutil.which("openssl")
+    if exe is None:
+        raise _not_run("cannot run openssl here", OSError("openssl is not on PATH"))
+    with tempfile.TemporaryDirectory() as d:
+        def write(path, data):
+            with open(path, "wb") as f:
+                f.write(data)
+        first, rest = os.path.join(d, "leaf.pem"), os.path.join(d, "rest.pem")
+        pems = [c.public_bytes(serialization.Encoding.PEM) for c in certs]
+        write(first, pems[0])
+        opts = ["-partial_chain", "-attime", str(int(now))]
+        if pems[1:]:
+            write(rest, b"".join(pems[1:]))
+            opts += ["-untrusted", rest]
+
+        def chain(ca_file) -> bool:
+            return _run_openssl([exe, "verify", "-auth_level", "1", "-CAfile", ca_file, "-no-CApath", "-no-CAstore"] + opts
+                                + [first], capture_output=True, timeout=15).returncode == 0
+        if not chain(anchors):
+            some = anchors_above(exe, first, anchors, opts, d, 15, _run_openssl, write)   # two anchors of one name
+            if some is None or not chain(some):
+                raise _Reject("x5c: no valid chain to a trust anchor given, at this time (RFC 5280 §6)")
+    with open(anchors, "rb") as f:
+        given = re.sub(rb"\s", b"", f.read())
+    try:
+        uris = extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(
+            x509.UniformResourceIdentifier)
+    except x509.ExtensionNotFound:
+        uris = []
+    return pem, {"subject": subject, "sha256": hashlib.sha256(ders[0]).hexdigest(), "san_uris": uris,
+                 "trust_anchor_in_x5c": any(base64.b64encode(x) in given for x in ders), "revocation": "not checked"}
+
+
 def _loads(raw: bytes) -> Any:
     def _no_constant(c):   # NaN / Infinity are not JSON (RFC 8259); a signed `exp: NaN` would never expire (NEMESIS V2 Q4)
         raise ValueError(f"non-standard JSON constant {c}")
@@ -348,7 +442,7 @@ def _loads(raw: bytes) -> Any:
 
 
 def _verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float], expected_typ: str,
-            kbp: Dict[str, Any]) -> Dict[str, Any]:
+            kbp: Dict[str, Any], anchors: Optional[str] = None) -> Dict[str, Any]:
     if not isinstance(sdjwt, str):
         raise TypeError("SD-JWT is not a string")
     if "~" not in sdjwt:
@@ -366,8 +460,13 @@ def _verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float], expect
     header = _loads(_b64u_dec(h_b64))
     why = check_jose_header(header, expected_typ)
     if why is not None:
-        raise _Reject(f"JOSE header: {why} (step 2.a; SD-JWT VC -27 §2.2.1; RFC 7515 §4.1.9, §4.1.11)")
+        raise _Reject(f"JOSE header: {why} (step 2.a; SD-JWT VC -28 §2.2.1; RFC 7515 §4.1.9, §4.1.11)")
     alg = header["alg"]
+    certificate = None
+    if anchors is not None:
+        if "x5c" not in header:
+            raise _Reject("the header has no x5c (HAIP 1.0 §6.1.1)")
+        issuer_public_key_b64, certificate = _x5c_key(header["x5c"], anchors, time.time() if now is None else now)
     if isinstance(issuer_public_key_b64, dict) and "alg" in issuer_public_key_b64 and issuer_public_key_b64["alg"] != alg:
         raise _Reject(f"the issuer JWK is for alg {issuer_public_key_b64['alg']!r}, the header says {alg!r} (RFC 7517 §4.4)")
     kind, key = _issuer_key(issuer_public_key_b64)
@@ -397,13 +496,13 @@ def _verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float], expect
     def _in_clear_only(node: Any) -> None:     # "including any of their subclaims": no _sd, no array element digest
         if isinstance(node, dict):
             if "_sd" in node:
-                raise _Reject("a subclaim of a claim SD-JWT VC -27 §2.2.2.3 keeps in clear is selectively disclosable")
+                raise _Reject("a subclaim of a claim SD-JWT VC -28 §2.2.2.3 keeps in clear is selectively disclosable")
             for v in node.values():
                 _in_clear_only(v)
         elif isinstance(node, list):
             for el in node:
                 if isinstance(el, dict) and len(el) == 1 and "..." in el:
-                    raise _Reject("a subclaim of a claim SD-JWT VC -27 §2.2.2.3 keeps in clear is selectively disclosable")
+                    raise _Reject("a subclaim of a claim SD-JWT VC -28 §2.2.2.3 keeps in clear is selectively disclosable")
                 _in_clear_only(el)
 
     def _take(dg: str, n: int) -> List[Any]:
@@ -450,7 +549,7 @@ def _verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float], expect
                 if name in out:
                     raise _Reject("claim name already exists at that level (step 3.c.ii.3)")
                 if vc and node is body and name in SD_JWT_VC_IN_CLEAR:
-                    raise _Reject(f"claim {name!r} in a Disclosure: SD-JWT VC -27 §2.2.2.3 keeps it in clear (a holder "
+                    raise _Reject(f"claim {name!r} in a Disclosure: SD-JWT VC -28 §2.2.2.3 keeps it in clear (a holder "
                                   "could withhold it)")
                 out[name] = _process(value)
             return out
@@ -504,6 +603,10 @@ def _verify(sdjwt: str, issuer_public_key_b64: Any, now: Optional[float], expect
     out = {"verified": True, "header": header, "plain_claims": plain, "disclosed_claims": disclosed,
            "undisclosed_digests": sorted(set(top_sd) - used), "processed_payload": processed,
            "key_binding": "verified" if required else "not_required"}
+    if certificate is not None:
+        uris = certificate.pop("san_uris")
+        certificate["iss_in_san_uri"] = processed["iss"] in uris if "iss" in processed else None
+        out["issuer_certificate"] = certificate
     if reserved:   # only when there is one: the result of every other SD-JWT is what it was
         out["reserved_names_in_clear"] = {k: reserved.count(k) for k in sorted(set(reserved))}
     return out
