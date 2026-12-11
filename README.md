@@ -478,6 +478,9 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - OpenSSL as AlmaLinux and Fedora package it (Red Hat's crypto-policies) lets the system's policy allow SHA-1: after `update-crypto-policies --set LEGACY` on AlmaLinux
   9.9 (OpenSSL 3.5.9), and by default on Fedora 40 (3.2.4), a certificate signed with SHA-1 is still accepted; one signed
   with MD5 is refused there too (measured on 2026-12-11).
+- A `cryptography` that has the `mldsa` module and not the algorithm (measured with the Linux wheel of 47.0.0, older than
+  the 50.0.0 this package requires): the layer was taken as available and a valid ML-DSA-65 signature as an invalid one.
+  It is now not available, as without the module (`tests/test_no_ml_dsa_20261211.py`).
 - Tests: `tests/test_tsa_chain_digests_20261210.py`, 6 tests (four fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
   Linux and Windows on ARM64, macOS 15 and macOS on Intel; `ruff` for unused imports and names and syntax errors.
 

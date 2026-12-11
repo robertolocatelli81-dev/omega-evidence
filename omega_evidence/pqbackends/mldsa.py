@@ -62,6 +62,7 @@ MLDSA65_SPKI_LEN = 1974
 def _mldsa():
     try:
         from cryptography.hazmat.primitives.asymmetric import mldsa  # cryptography >= 48 (wheels) / 47 (AWS-LC)
+        mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))      # 47.0.0 has the module and not the algorithm
         return mldsa
     except Exception:  # noqa: BLE001 — absent or too old: the layer is unverifiable, declared
         return None
