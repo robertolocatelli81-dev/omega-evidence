@@ -1,0 +1,30 @@
+# Where the sources this work has pinned (SOURCES.json: releases, commits, IETF drafts, PyPI versions) stand today.
+# A source that moved turns this job red and the log names it, old -> new. It changes nothing: updating a pin is a
+# reviewed change of its own. The checker is fonti.py of omega-nucleo-comune (README "Sources that move").
+name: sources-drift
+on:
+  schedule:
+    - cron: "31 6 * * 3"
+  workflow_dispatch:
+  push:
+    paths: ["SOURCES.json", ".github/workflows/sources-drift.yml"]
+permissions:
+  contents: read
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: robertolocatelli81-dev/omega-nucleo-comune
+          ref: 58268c0b80fc66f3bd18c433619b5de7e36a5261
+          path: .nucleo
+          persist-credentials: false
+      - name: fonti.py check SOURCES.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .nucleo/fonti.py check SOURCES.json

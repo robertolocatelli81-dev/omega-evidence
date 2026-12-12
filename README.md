@@ -557,6 +557,10 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - The SD-JWT VC draft cited is -28 (30 November 2026): its rules used here (§2.2.1, §2.2.2.3) are those of -27.
 - Tests: `tests/test_tsa_chain_digests_20261210.py`, 10 tests (eight fail on 0.15.0), with OpenSSL 3.0.22 and 4.1.0. CI: also
   Linux and Windows on ARM64, macOS 15 and macOS on Intel; `ruff` for unused imports and names and syntax errors.
+- It updates itself (it proposes, it does not apply): Dependabot every week for the Actions, pip and Go
+  (`verifiers/go`); the CI also runs every Wednesday; `SOURCES.json` lists the drafts this toolkit reads and gitleaks, and
+  `.github/workflows/sources-drift.yml` checks them every Wednesday with `fonti.py` of omega-nucleo-comune. On 2026-12-12
+  the Agent Audit Trail draft was at -12 (this toolkit reads -04); updating it is a change of its own.
 
 ### 0.15.0 — every core field of a ledger entry is present, with its type (7 December 2026)
 

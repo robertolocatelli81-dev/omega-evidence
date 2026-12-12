@@ -1,7 +1,19 @@
-# Weekly update proposals for the GitHub Actions pinned by commit in .github/workflows (each one a pull request to review).
+# Self-updating (Roberto's rule of 2026-12-12): every week Dependabot proposes, as pull requests that the CI
+# tests, the new versions of the pinned GitHub Actions and of the dependencies of every folder with a manifest.
+# Nothing is merged by itself: a pin changes only after review (pins by hash are re-measured with their tests).
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directories:
+      - "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directories:
+      - "/verifiers/go"
     schedule:
       interval: weekly

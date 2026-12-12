@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  schedule:   # self-updating: every week, also without a push, so a new runner image, Python or dependency
+    - cron: "53 5 * * 3"   # that breaks the suite turns the run red by itself (Roberto's rule, 2026-12-12)
   push:
     branches: ["**"]   # every branch: release-0.14.1 is checked before it reaches main
   pull_request:

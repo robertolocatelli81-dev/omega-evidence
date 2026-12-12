@@ -1,0 +1,40 @@
+{
+  "format": "omega-sources/1",
+  "sources": [
+    {
+      "id": "gitleaks",
+      "kind": "github-release",
+      "ref": "gitleaks/gitleaks",
+      "pinned": "v8.30.1",
+      "why": "secret scan of every push (.github/workflows, release binary and checksum pinned)"
+    },
+    {
+      "id": "d-ietf-oauth-sd-jwt-vc",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-oauth-sd-jwt-vc",
+      "pinned": "28 Active",
+      "why": "SD-JWT VC issuer key from x5c (omega_evidence/interop/sdjwt.py)"
+    },
+    {
+      "id": "d-sharif-agent-audit-trail",
+      "kind": "ietf-draft",
+      "ref": "draft-sharif-agent-audit-trail",
+      "pinned": "04 Active",
+      "why": "Agent Audit Trail interop (omega_evidence/interop/aat.py)"
+    },
+    {
+      "id": "d-ietf-cose-dilithium",
+      "kind": "ietf-draft",
+      "ref": "draft-ietf-cose-dilithium",
+      "pinned": "11 RFC",
+      "why": "ML-DSA in COSE (omega_evidence/interop/aat.py, README)"
+    },
+    {
+      "id": "omega-nucleo-fonti",
+      "kind": "github-commit",
+      "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
+      "pinned": "58268c0b80fc66f3bd18c433619b5de7e36a5261",
+      "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
+    }
+  ]
+}
