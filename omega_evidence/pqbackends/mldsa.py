@@ -297,6 +297,17 @@ def _private_folder_windows(parent: str) -> str:
         k32.LocalFree(sd)
 
 
+def _icacls() -> str:
+    """icacls.exe of the Windows system directory, by its full path: for a bare name Windows looks in the folder of
+    python.exe and in the current folder before System32, so a program named icacls.exe left there would run."""
+    import ctypes
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+    if not 0 < n < len(buf):
+        raise OSError("the Windows system directory could not be read")
+    return os.path.join(buf.value, "icacls.exe")
+
+
 def _owner_only_acl(path: str) -> None:
     """Windows equivalent of mode 0o600 (0.14.1; before, the key file kept the ACL inherited from its folder):
     inheritance removed and full control granted to the file's owner (OWNER RIGHTS, S-1-3-4), SYSTEM and Administrators
@@ -304,8 +315,9 @@ def _owner_only_acl(path: str) -> None:
     being able to take any file anyway. The owner is set by Windows from the token of the process that created the
     file — its user, or the Administrators group for an elevated administrator whose default owner is that group (then
     that account reads the key only from an elevated process, as every other administrator) — never from
-    USERNAME/USERDOMAIN, which the environment can set to another account. icacls ships with every Windows since Vista. A failure raises."""
-    r = subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", "*S-1-3-4:F", "*S-1-5-18:F", "*S-1-5-32-544:F"],
+    USERNAME/USERDOMAIN, which the environment can set to another account. icacls ships with every Windows since Vista,
+    and runs from the system directory (`_icacls`). A failure raises."""
+    r = subprocess.run([_icacls(), path, "/inheritance:r", "/grant:r", "*S-1-3-4:F", "*S-1-5-18:F", "*S-1-5-32-544:F"],
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise OSError(f"{path}: icacls could not make the key file owner-only: {(r.stdout + r.stderr).strip()[-300:]}")

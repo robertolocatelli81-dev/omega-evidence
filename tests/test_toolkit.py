@@ -2186,14 +2186,18 @@ class TestMlDsaHybrid(unittest.TestCase):
         seen = []
         fake = types.SimpleNamespace(run=lambda argv, **kw: seen.append(argv) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))
         env = {"USERNAME": "intruder", "USERDOMAIN": "EVIL"}
-        with unittest.mock.patch.object(self.m, "subprocess", fake), unittest.mock.patch.dict(os.environ, env):
+        with unittest.mock.patch.object(self.m, "subprocess", fake), unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(self.m, "_icacls", return_value="SYS-icacls"):
             self.m._owner_only_acl("C:\\k.key")
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0][1:], ["C:\\k.key", "/inheritance:r", "/grant:r", "*S-1-3-4:F", "*S-1-5-18:F", "*S-1-5-32-544:F"])
         self.assertNotIn("intruder", " ".join(seen[0]))
-        self.assertEqual(seen[0][0], "icacls")
+        self.assertEqual(seen[0][0], "SYS-icacls")   # never the bare name: the current folder would come before System32
+        if os.name == "nt":                            # the real one: a full path to a file of the system directory
+            self.assertTrue(os.path.isabs(self.m._icacls()) and os.path.isfile(self.m._icacls()), self.m._icacls())
         refused = types.SimpleNamespace(run=lambda argv, **kw: types.SimpleNamespace(returncode=5, stdout="", stderr="denied"))
-        with unittest.mock.patch.object(self.m, "subprocess", refused), self.assertRaises(OSError):
+        with unittest.mock.patch.object(self.m, "subprocess", refused), self.assertRaises(OSError), \
+                unittest.mock.patch.object(self.m, "_icacls", return_value="SYS-icacls"):
             self.m._owner_only_acl("C:\\k.key")                        # fail-closed: icacls refused = raised
 
     def test_file_signer_pinned_tri_state(self):
