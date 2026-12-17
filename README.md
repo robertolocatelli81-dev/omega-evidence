@@ -561,6 +561,21 @@ very function registered) the layer is reported present-but-unverifiable (never 
   (`verifiers/go`); the CI also runs every Wednesday; `SOURCES.json` lists the drafts this toolkit reads and gitleaks, and
   `.github/workflows/sources-drift.yml` checks them every Wednesday with `fonti.py` of omega-nucleo-comune. On 2026-12-12
   the Agent Audit Trail draft was at -12 (this toolkit reads -04); updating it is a change of its own.
+- **Windows: `MlDsaFileSigner.keygen` ran `icacls` by its bare name.** For a bare name Windows looks in the folder of
+  python.exe and in the current folder before System32, so a program named `icacls.exe` left in the folder where keygen
+  runs would have run instead, with the caller's rights (present since 0.14.1). icacls is now the one of the system
+  directory, by its full path (`GetSystemDirectoryW`). `tests/test_toolkit.py`: the command starts with what `_icacls`
+  returns, never the bare name; the path is that directory + `icacls.exe` and a call that fails raises (every system,
+  `GetSystemDirectoryW` replaced); on Windows the real path is checked to be an absolute path to an existing file. Both
+  tests fail on the previous code.
+- **Windows: openssl was looked for in the current folder first.** On Windows `shutil.which` looks in the current folder
+  before PATH (Python documentation of `shutil.which`), so a program named `openssl.exe` left in the folder where a check
+  runs would have been the one started for the RFC 3161, `x5c` and Sigstore checks, with the caller's rights, and its
+  answer read as openssl's (the lookup is in every tag since 0.1.0). Now `timestamp._openssl_exe`, the only place that
+  looks for openssl: a result that is not a full path is set aside and `openssl.exe` is looked for only in the folders
+  of PATH that are full paths; none there is "openssl absent", as before. Other systems are unchanged: there PATH is the
+  caller's. `tests/test_toolkit.py`, `TestOpensslNotFromTheCurrentFolder20261217`, on every system with `os.name` and
+  `shutil.which` replaced; on Windows also with the real `shutil.which` and an `openssl.exe` in the current folder.
 
 ### 0.15.0 — every core field of a ledger entry is present, with its type (7 December 2026)
 

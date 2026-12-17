@@ -199,7 +199,7 @@ class X5c(unittest.TestCase):
         self.assertRaises(ValueError, sdjwt.verify, tok, x5c_trust_anchors=os.path.join(self.d, "empty"))
 
     def test_without_openssl_it_is_not_checked(self):
-        with unittest.mock.patch.object(sdjwt.shutil, "which", return_value=None):
+        with unittest.mock.patch.object(shutil, "which", return_value=None):
             r = self.check()
         self.assertEqual((r["verified"], "not checked here" in r["error"]), (None, True))
 

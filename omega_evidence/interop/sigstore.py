@@ -90,7 +90,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import tempfile
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -742,7 +741,7 @@ def _write(path: str, ders: Iterable[bytes]) -> str:
 
 
 def _openssl() -> str:
-    exe = shutil.which("openssl")
+    exe = timestamp._openssl_exe()
     if exe is None:
         raise _NotHere("openssl is not on PATH")
     return exe

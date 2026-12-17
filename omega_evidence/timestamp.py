@@ -69,6 +69,24 @@ def _not_run(what: str, e: BaseException) -> CheckNotRun:
     return CheckNotRun(f"{what}: {type(e).__name__}: {why}")
 
 
+def _rooted(path: str) -> bool:
+    return os.path.isabs(path) or path[:1] in ("\\", "/")
+
+
+def _openssl_exe() -> Optional[str]:
+    """openssl from PATH, or None. On Windows `shutil.which` looks in the current folder before PATH (documentation of
+    shutil.which; NoDefaultCurrentDirectoryInExePath turns it off from Python 3.12), so an openssl.exe left in the folder
+    where a check runs would be the one that answers it. A result that is not a full path is set aside, and openssl.exe is
+    then looked for only in the folders of PATH that are full paths."""
+    exe = shutil.which("openssl")
+    if exe is None or os.name != "nt" or _rooted(exe):
+        return exe
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if _rooted(d) and os.path.isfile(os.path.join(d, "openssl.exe")):
+            return os.path.join(d, "openssl.exe")
+    return None
+
+
 def _run_openssl(cmd, **kw):
     """subprocess.run of openssl for a check: not started, or no answer within the timeout, is CheckNotRun."""
     try:
@@ -142,7 +160,7 @@ def gen_time_of(tsr_b64: str, timeout: int = 15) -> Optional[int]:
     """The genTime a token CLAIMS (whole seconds since the epoch), read with openssl; None without openssl or for bytes
     that are not a granted reply; for a token whose signer is named by subjectKeyIdentifier, which openssl ts does not
     print, read from the TSTInfo itself (0.12.0). A claim, not a verified time: verify() proves it with a trust anchor."""
-    exe = shutil.which("openssl")
+    exe = _openssl_exe()
     if not exe or not isinstance(tsr_b64, str) or not tsr_b64:
         return None
     d = tempfile.mkdtemp()
@@ -212,7 +230,7 @@ def stamp(digest_hex: str, tsa_url: str, timeout: int = 20) -> Dict:
         tsa = _crl_fetch.url_for_record(tsa_url)
     except _crl_fetch.Refused as e:
         return {"anchored": False, "note": f"TSA URL refused: {e}"}
-    exe = shutil.which("openssl")
+    exe = _openssl_exe()
     if not exe:
         return {"anchored": False, "note": "openssl absent (RFC 3161 optional)"}
     d = tempfile.mkdtemp()
@@ -267,7 +285,7 @@ def extract_validation_material(tsr_b64: str, fetch_crl: bool = False, timeout: 
     asked it is `{"fetched": True, "chain_certificates": n}` and each entry of `crls_b64` is `{url, crl_b64, bytes}`
     or `{url, error}`. Until 0.12.0 `fetch_crl=True` asked the distribution points of every certificate of the token,
     verified or not, with no bound (measured 20/11/2026: a GET to a loopback address, its answer in the sidecar)."""
-    exe = shutil.which("openssl")
+    exe = _openssl_exe()
     if not exe:
         return {"available": False, "note": "openssl absent"}
     d = tempfile.mkdtemp()
@@ -570,7 +588,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     if untrusted is not None and (not isinstance(untrusted, str) or not untrusted):
         raise ValueError("untrusted must be the path of a PEM file, not %r" % (untrusted,))
     policy = "gen_time" if at_gen_time else ("now" if at_time is None else "at_time")
-    exe = shutil.which("openssl")
+    exe = _openssl_exe()
     # what the caller holds: a token string, or none at all (absent, empty or not a string) — never claimed otherwise
     tok = "token recorded" if isinstance(tsr_b64, str) and tsr_b64 else "no token recorded (tsr_b64 missing, empty or not a string)"
     if not exe:

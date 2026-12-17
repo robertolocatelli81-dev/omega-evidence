@@ -183,7 +183,8 @@ def owner_only_problems(path):
     if not WINDOWS:
         mode = os.stat(path).st_mode & 0o777
         return [] if mode == 0o600 else [oct(mode)]
-    out = subprocess.run(["icacls", path], capture_output=True, text=True, check=True).stdout
+    icacls = os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe")   # never the bare name: the current folder comes before System32
+    out = subprocess.run([icacls, path], capture_output=True, text=True, check=True).stdout
     aces = [ln.replace(path, "").strip() for ln in out.splitlines() if ":(" in ln]
     me = os.environ["USERNAME"].lower()
     allowed = ("nt authority\\system:", "builtin\\administrators:", "owner rights:")

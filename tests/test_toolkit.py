@@ -2186,15 +2186,39 @@ class TestMlDsaHybrid(unittest.TestCase):
         seen = []
         fake = types.SimpleNamespace(run=lambda argv, **kw: seen.append(argv) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))
         env = {"USERNAME": "intruder", "USERDOMAIN": "EVIL"}
-        with unittest.mock.patch.object(self.m, "subprocess", fake), unittest.mock.patch.dict(os.environ, env):
+        with unittest.mock.patch.object(self.m, "subprocess", fake), unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch.object(self.m, "_icacls", return_value="SYS-icacls"):
             self.m._owner_only_acl("C:\\k.key")
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0][1:], ["C:\\k.key", "/inheritance:r", "/grant:r", "*S-1-3-4:F", "*S-1-5-18:F", "*S-1-5-32-544:F"])
         self.assertNotIn("intruder", " ".join(seen[0]))
-        self.assertEqual(seen[0][0], "icacls")
+        self.assertEqual(seen[0][0], "SYS-icacls")   # never the bare name: the current folder would come before System32
+        if os.name == "nt":                            # the real one: a full path to a file of the system directory
+            self.assertTrue(os.path.isabs(self.m._icacls()) and os.path.isfile(self.m._icacls()), self.m._icacls())
         refused = types.SimpleNamespace(run=lambda argv, **kw: types.SimpleNamespace(returncode=5, stdout="", stderr="denied"))
-        with unittest.mock.patch.object(self.m, "subprocess", refused), self.assertRaises(OSError):
+        with unittest.mock.patch.object(self.m, "subprocess", refused), self.assertRaises(OSError), \
+                unittest.mock.patch.object(self.m, "_icacls", return_value="SYS-icacls"):
             self.m._owner_only_acl("C:\\k.key")                        # fail-closed: icacls refused = raised
+
+    def test_windows_icacls_path_comes_from_the_system_directory(self):
+        """Every system (GetSystemDirectoryW replaced): the path is that directory + icacls.exe; a length of 0 (the call
+        failed) or one that does not fit the buffer raises, it never leaves the bare name `icacls.exe`."""
+        import ctypes
+        import types
+        sysdir = "C:\\Windows\\System32"
+
+        def windll(n):
+            def get(buf, size):
+                self.assertEqual(size, len(buf))
+                if 0 < n < size:
+                    buf.value = sysdir
+                return n
+            return types.SimpleNamespace(kernel32=types.SimpleNamespace(GetSystemDirectoryW=get))
+        with unittest.mock.patch.object(ctypes, "windll", windll(len(sysdir)), create=True):
+            self.assertEqual(self.m._icacls(), os.path.join(sysdir, "icacls.exe"))
+        for n in (0, 32768, 40000):
+            with unittest.mock.patch.object(ctypes, "windll", windll(n), create=True), self.assertRaises(OSError):
+                self.m._icacls()
 
     def test_file_signer_pinned_tri_state(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3467,6 +3491,54 @@ class TestSDJWTIssueRefuses(unittest.TestCase):
         s = b(base64.b64decode(self.i.sign((h + "." + p).encode())))
         r = sdjwt.verify(f"{h}.{p}.{s}~{d}~", self.pk, now=1000)
         self.assertFalse(r["verified"]); self.assertIn("salt is not a string", r["error"])
+
+
+class TestOpensslNotFromTheCurrentFolder20261217(unittest.TestCase):
+    """Windows: shutil.which looks in the current folder before PATH, so an openssl.exe left in the folder where a check
+    runs would be the one that answers it. Run on every system (os.name and shutil.which replaced); on Windows the real
+    shutil.which too."""
+
+    def test_openssl_is_looked_for_in_one_place(self):
+        from omega_evidence import timestamp as ts
+        root = Path(ts.__file__).parent
+        found = [(p.relative_to(root).as_posix(), n) for p in sorted(root.rglob("*.py"))
+                 for n, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if "shutil.which(" in ln]
+        self.assertEqual([f for f, _ in found], ["timestamp.py"], found)   # only inside _openssl_exe
+
+    def test_a_result_that_is_not_a_full_path_is_set_aside(self):
+        from omega_evidence import timestamp as ts
+        with tempfile.TemporaryDirectory() as tmp:
+            here, good = os.path.join(tmp, "here"), os.path.join(tmp, "good")
+            for d in (here, good):
+                os.mkdir(d)
+                with open(os.path.join(d, "openssl.exe"), "wb"):
+                    pass
+            real = os.path.join(good, "openssl.exe")
+            empty = os.path.join(tmp, "empty")                          # a full path without openssl
+            self.assertEqual([ts._rooted(p) for p in ("\\tools\\openssl.exe", "/usr/bin/openssl", "openssl.exe", ".\\openssl.exe", "")],
+                             [True, True, False, False, False])
+            old = os.getcwd()
+            os.chdir(here)                                              # the planted one is in the current folder
+            try:
+                nt = unittest.mock.patch.object(ts.os, "name", "nt")
+                for planted in (os.path.join(os.curdir, "openssl.EXE"), "openssl.EXE"):
+                    with unittest.mock.patch.object(ts.shutil, "which", return_value=planted):
+                        with nt, unittest.mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["", os.curdir, empty, good])}):
+                            self.assertEqual(ts._openssl_exe(), real, planted)
+                        with nt, unittest.mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["", os.curdir, empty])}):
+                            self.assertIsNone(ts._openssl_exe(), planted)    # no folder with a full path: absent, never the planted one
+                        with unittest.mock.patch.object(ts.os, "name", "posix"):
+                            self.assertEqual(ts._openssl_exe(), planted)     # elsewhere PATH is the caller's, as before
+                for full in (real, None):
+                    with nt, unittest.mock.patch.object(ts.shutil, "which", return_value=full):
+                        self.assertEqual(ts._openssl_exe(), full)
+                if os.name == "nt":                                         # the real shutil.which of this Python
+                    if "NoDefaultCurrentDirectoryInExePath" not in os.environ:
+                        self.assertFalse(ts._rooted(shutil.which("openssl")), shutil.which("openssl"))   # it does answer the planted one
+                    got = ts._openssl_exe()
+                    self.assertTrue(got is None or (ts._rooted(got) and not os.path.samefile(os.path.dirname(got), here)), got)
+            finally:
+                os.chdir(old)                                           # Windows cannot remove the current folder
 
 
 if __name__ == "__main__":

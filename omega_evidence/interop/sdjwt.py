@@ -52,7 +52,6 @@ import json
 import math
 import os
 import secrets
-import shutil
 import tempfile
 import time
 from typing import Any, Dict, List, Optional
@@ -60,7 +59,7 @@ from typing import Any, Dict, List, Optional
 from .._tsa_keyid import anchors_above
 from ..ledger import loads_bounded
 from ..signing import Identity, verify_signature
-from ..timestamp import CheckNotRun, _not_run, _run_openssl
+from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl
 
 JWS_TYP = "dc+sd-jwt"
 SD_ALG = "sha-256"
@@ -403,7 +402,7 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
             raise _Reject("x5c: keyUsage of the signing certificate has no digitalSignature (RFC 5280 §4.2.1.3)")
     except x509.ExtensionNotFound:
         pass
-    exe = shutil.which("openssl")
+    exe = _openssl_exe()
     if exe is None:
         raise _not_run("cannot run openssl here", OSError("openssl is not on PATH"))
     with tempfile.TemporaryDirectory() as d:
