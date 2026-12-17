@@ -153,6 +153,37 @@ def status_granted(tsr: bytes) -> bool:
         return False
 
 
+WEAK_DIGESTS = {"1.2.840.113549.2.2": "MD2", "1.2.840.113549.2.4": "MD4", "1.2.840.113549.2.5": "MD5", "1.3.14.3.2.26": "SHA-1"}
+
+
+def weak_signer_digest(tsr: bytes) -> Optional[str]:
+    """Why the token's own signature is not taken (0.16.0), or None. `-auth_level 1` looks at the certificates of the
+    chain, not at the token's signature: a SignerInfo whose digestAlgorithm is MD2, MD4, MD5 or SHA-1 is refused, and so
+    is a reply whose SignerInfos are not read here as strict DER (any sid form, RFC 5652 §5.3)."""
+    try:
+        kids = _items(_one(bytes(tsr), "TimeStampResp", 0x30), "TimeStampResp")
+        if len(kids) != 2 or kids[1][0] != 0x30:
+            return None   # no token: no signature to judge; the verdict is the reply's status
+        ci = _items(kids[1][1], "ContentInfo")
+        if len(ci) != 2 or ci[1][0] != 0xA0:
+            return "the token's SignerInfo is not read"
+        sd = _items(_one(ci[1][1], "SignedData", 0x30), "SignedData")
+        sis = _items(sd[-1][1], "signerInfos") if sd and sd[-1][0] == 0x31 else []
+        if not sis:
+            return "the token has no SignerInfo"
+        for tag, val in sis:
+            si = _items(val, "SignerInfo") if tag == 0x30 else []
+            alg = _items(si[2][1], "digestAlgorithm") if len(si) > 2 and si[2][0] == 0x30 else []
+            if not alg or alg[0][0] != 0x06:
+                return "the token's SignerInfo is not read"
+            weak = WEAK_DIGESTS.get(_oid(alg[0][1], "digestAlgorithm"))
+            if weak is not None:
+                return f"the token's signature is made over {weak} (SignerInfo digestAlgorithm): not taken since 0.16.0"
+    except DerError:
+        return "the token's SignerInfo is not read"
+    return None
+
+
 def read_reply(tsr: bytes) -> Optional[Dict]:
     """The facts of a TimeStampResp whose token's signer is named by subjectKeyIdentifier, read as strict DER:
     {"granted", "hash_algorithm", "imprint_hex", "token_der", "certificates", "signer_info", "tst_info"}; None for a reply

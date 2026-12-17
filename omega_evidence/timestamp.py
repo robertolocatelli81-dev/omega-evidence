@@ -624,6 +624,9 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             except OSError as e:
                 raise _not_run("cannot write a temporary file for openssl", e) from e
         _write(tsr, raw)
+        weak = _tsa_keyid.weak_signer_digest(raw)
+        if weak is not None:
+            return {"verified": False, "crypto_verified": False, "reason": weak}
         facts = _tsa_keyid.read_reply(raw)
         when = at_time
         if at_gen_time:
