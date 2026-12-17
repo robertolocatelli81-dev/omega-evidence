@@ -467,7 +467,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.16.0 — security: a TSA chain or a token signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (11 December 2026)
+### 0.16.0 — security: a TSA chain or a token signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (17 December 2026)
 
 - A token whose TSA certificate, or an intermediate below the root, is signed with MD5 was `verified: True` with `ca_file`
   (measured on 0.15.0, both forms of `sid`): `openssl ts -verify` and `openssl verify` accept it at the security level they
@@ -476,10 +476,16 @@ very function registered) the layer is reported present-but-unverifiable (never 
   too: a token accepted by 0.15.0 under such a chain is now `verified: False`. The signature of a root of `ca_file` on
   itself is not read: an old root signed with either is still an anchor.
 - `-auth_level` looks at the certificates of the chain, not at the token's own signature: a token of `openssl ts -reply`
-  with `signer_digest = sha1` was `verified: True` (measured on 2026-12-17, both forms of `sid`). A token whose
-  SignerInfo's digestAlgorithm is MD2, MD4, MD5 or SHA-1 is now `verified: False`, with the reason "the token's signature is
-  made over SHA-1 (SignerInfo digestAlgorithm): not taken since 0.16.0" (or the other name), before openssl runs; a reply
-  whose SignerInfos are not read as strict DER is refused too ("the token's SignerInfo is not read").
+  with `signer_digest = sha1` was `verified: True` (measured on 2026-12-17, both forms of `sid`). A token is now
+  `verified: False`, before openssl runs, unless the digestAlgorithm of each of its SignerInfos is SHA-2 or SHA-3 (a closed
+  list of ten identifiers, FIPS 180-4 and FIPS 202). For MD2, MD4, MD5 and SHA-1 the reason is "the token's signature is
+  made over SHA-1 (SignerInfo digestAlgorithm): not taken since 0.16.0" (or the other name); for anything else it names the
+  identifier ("… made over the algorithm 1.2.840.113549.1.1.5 …"): openssl reads sha1WithRSAEncryption written there as
+  SHA-1 and md5WithRSAEncryption as MD5, and verifies the token (measured with OpenSSL 3.0.22 on 2026-12-17). So a token
+  signed over RIPEMD-160, which 0.15.0 verified, is refused too. A reply whose SignerInfos are not read as strict DER is
+  refused ("the token's SignerInfo is not read"): RFC 3161 §3.1–3.4 send a reply DER-encoded. Measured on 2026-12-17 on
+  one reply of each of 17 public TSAs: all 17 are read; 16 are signed over SHA-256, SHA-384 or SHA-512, and one over SHA-1,
+  so its tokens, `verified: True` until 0.15.0 under its root, are now `verified: False`.
 - `ca_file` with two CAs of one name, and a TSA certificate without authorityKeyIdentifier: a valid token was refused
   depending on the order of the file, because openssl builds the chain on one certificate of the issuer's name only. A
   refused chain is now checked again on one path of certificates of the file, from the TSA certificate to a root, so the

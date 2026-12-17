@@ -154,16 +154,23 @@ def status_granted(tsr: bytes) -> bool:
 
 
 WEAK_DIGESTS = {"1.2.840.113549.2.2": "MD2", "1.2.840.113549.2.4": "MD4", "1.2.840.113549.2.5": "MD5", "1.3.14.3.2.26": "SHA-1"}
+# the digests a token's signature may be made over: a closed list, SHA-2 (FIPS 180-4) and SHA-3 (FIPS 202). Anything else
+# is refused, a name of the list above or not: openssl also reads a signature identifier there as its digest
+# (sha1WithRSAEncryption as SHA-1, md5WithRSAEncryption as MD5; measured with OpenSSL 3.0.22 on 2026-12-17)
+SIGNER_DIGESTS = frozenset("2.16.840.1.101.3.4.2.%d" % n for n in range(1, 11))
 
 
 def weak_signer_digest(tsr: bytes) -> Optional[str]:
     """Why the token's own signature is not taken (0.16.0), or None. `-auth_level 1` looks at the certificates of the
-    chain, not at the token's signature: a SignerInfo whose digestAlgorithm is MD2, MD4, MD5 or SHA-1 is refused, and so
-    is a reply whose SignerInfos are not read here as strict DER (any sid form, RFC 5652 §5.3)."""
+    chain, not at the token's signature: a SignerInfo whose digestAlgorithm is not one of SIGNER_DIGESTS (MD2, MD4, MD5
+    and SHA-1 are named) is refused, and so is a reply whose SignerInfos are not read here as strict DER (any sid form,
+    RFC 5652 §5.3)."""
     try:
         kids = _items(_one(bytes(tsr), "TimeStampResp", 0x30), "TimeStampResp")
-        if len(kids) != 2 or kids[1][0] != 0x30:
+        if len(kids) == 1:
             return None   # no token: no signature to judge; the verdict is the reply's status
+        if len(kids) != 2 or kids[1][0] != 0x30:
+            return "the token's SignerInfo is not read"
         ci = _items(kids[1][1], "ContentInfo")
         if len(ci) != 2 or ci[1][0] != 0xA0:
             return "the token's SignerInfo is not read"
@@ -176,9 +183,10 @@ def weak_signer_digest(tsr: bytes) -> Optional[str]:
             alg = _items(si[2][1], "digestAlgorithm") if len(si) > 2 and si[2][0] == 0x30 else []
             if not alg or alg[0][0] != 0x06:
                 return "the token's SignerInfo is not read"
-            weak = WEAK_DIGESTS.get(_oid(alg[0][1], "digestAlgorithm"))
-            if weak is not None:
-                return f"the token's signature is made over {weak} (SignerInfo digestAlgorithm): not taken since 0.16.0"
+            oid = _oid(alg[0][1], "digestAlgorithm")
+            if oid not in SIGNER_DIGESTS:
+                return (f"the token's signature is made over {WEAK_DIGESTS.get(oid, 'the algorithm ' + oid)} "
+                        "(SignerInfo digestAlgorithm): not taken since 0.16.0")
     except DerError:
         return "the token's SignerInfo is not read"
     return None

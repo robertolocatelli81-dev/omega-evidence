@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Roberto Locatelli — Apache-2.0
-"""0.16.0: a token whose own signature is made over MD2, MD4, MD5 or SHA-1 (the SignerInfo's digestAlgorithm) is not
-verified. `-auth_level 1` looks at the certificates of the chain, not at this signature. Positive control, measured on
+"""0.16.0: a token whose own signature is made over anything but SHA-2 or SHA-3 (the SignerInfo's digestAlgorithm; MD2,
+MD4, MD5 and SHA-1 are named) is not verified. `-auth_level 1` looks at the certificates of the chain, not at this signature. Positive control, measured on
 e23b63d: a token of `openssl ts -reply` with `signer_digest = sha1` was `verified: True`, in both forms of `sid`."""
 import base64
 import os
@@ -19,14 +19,30 @@ OIDS = {"MD2": "2a864886f70d0202", "MD4": "2a864886f70d0204", "MD5": "2a864886f7
         "sha256": "608648016503040201"}
 
 
-def reply_with_digest(oid_hex, sid_tag=0x30, sis=1):
+def reply_with_digest(oid_hex, sid_tag=0x30, sis=1, si_tag=0x30, content_tag=0xA0, token_tag=0x30):
     """a TimeStampResp whose token carries `sis` SignerInfos over the digest `oid_hex` (only what the check reads)"""
     t = KI._tlv
     alg = t(0x30, t(0x06, bytes.fromhex(oid_hex)) + t(0x05, b""))
-    si = t(0x30, t(0x02, b"\x01") + t(sid_tag, b"\x01") + alg)
+    si = t(si_tag, t(0x02, b"\x01") + t(sid_tag, b"\x01") + alg)
     sd = t(0x30, t(0x02, b"\x03") + t(0x31, b"") + t(0x30, b"") + t(0x31, si * sis))
-    ci = t(0x30, t(0x06, bytes.fromhex("2a864886f70d010702")) + t(0xA0, sd))
+    ci = t(token_tag, t(0x06, bytes.fromhex("2a864886f70d010702")) + t(content_tag, sd))
     return t(0x30, t(0x30, t(0x02, b"\x00")) + ci)
+
+
+def with_digest_oid(tsr, oid_hex):
+    """the reply `tsr` with `oid_hex` as the digest of its SignerInfo and of digestAlgorithms; nothing else changes"""
+    t, items = KI._tlv, KI._items
+
+    def cat(els):
+        return b"".join(t(a, b) for a, b in els)
+    kids = items(KI._one(tsr, "r", 0x30), "r")
+    ci = items(kids[1][1], "ci")
+    sd = items(KI._one(ci[1][1], "sd", 0x30), "sd")
+    si = items(items(sd[-1][1], "sis")[0][1], "si")
+    alg = t(0x06, bytes.fromhex(oid_hex)) + cat(items(si[2][1], "alg")[1:])
+    si[2], sd[1] = (0x30, alg), (0x31, t(0x30, alg))
+    sd[-1] = (0x31, t(0x30, cat(si)))
+    return t(0x30, cat(kids[:1]) + t(0x30, cat(ci[:1]) + t(0xA0, t(0x30, cat(sd)))))
 
 
 class TheSignersDigest(unittest.TestCase):
@@ -39,6 +55,27 @@ class TheSignersDigest(unittest.TestCase):
                 else:
                     self.assertIn(f"made over {name} ", why)
 
+    def test_the_list_of_digests_is_closed(self):
+        """SHA-2 and SHA-3 pass; any other identifier is refused by its number, a digest or not. Positive control,
+        measured on 7884846: each of the seven below gave None, and openssl reads the first three as SHA-1, MD5, MD4"""
+        for n in range(1, 11):
+            for sid in (0x30, 0x80):
+                self.assertIsNone(KI.weak_signer_digest(reply_with_digest("60864801650304020%x" % n, sid)), n)
+        for dotted, oid in (("1.2.840.113549.1.1.5", "2a864886f70d010105"),     # sha1WithRSAEncryption
+                            ("1.2.840.113549.1.1.4", "2a864886f70d010104"),     # md5WithRSAEncryption
+                            ("1.2.840.113549.1.1.3", "2a864886f70d010103"),     # md4WithRSAEncryption
+                            ("1.3.36.3.2.1", "2b24030201"),                     # RIPEMD-160
+                            ("1.2.840.10045.4.1", "2a8648ce3d0401"),            # ecdsa-with-SHA1
+                            ("2.16.840.1.101.3.4.2.11", "60864801650304020b"),  # SHAKE128
+                            ("2.16.840.1.101.3.4.2.0", "608648016503040200")):
+            for sid in (0x30, 0x80):
+                self.assertEqual(KI.weak_signer_digest(reply_with_digest(oid, sid)),
+                                 f"the token's signature is made over the algorithm {dotted} (SignerInfo digestAlgorithm): "
+                                 "not taken since 0.16.0")
+        for bad in ("1.3.14.3.2.26", "1.2.840.113549.2.5", "1.2.840.113549.1.1.5", "2.16.840.1.101.3.4.2.11", "2.16.840.1.101.3.4.2.0"):
+            self.assertNotIn(bad, KI.SIGNER_DIGESTS)
+        self.assertEqual(len(KI.SIGNER_DIGESTS), 10)
+
     def test_the_second_signer_info_is_read_too(self):
         good, weak = reply_with_digest(OIDS["sha256"]), reply_with_digest(OIDS["MD5"])
         t = KI._tlv
@@ -46,6 +83,9 @@ class TheSignersDigest(unittest.TestCase):
         si_good = KI._items(KI._items(KI._items(KI._items(KI._items(good, "r")[0][1], "r")[1][1], "c")[1][1], "s")[0][1], "sd")[3][1]
         si_weak = KI._items(KI._items(KI._items(KI._items(KI._items(weak, "r")[0][1], "r")[1][1], "c")[1][1], "s")[0][1], "sd")[3][1]
         sd = t(0x30, t(0x02, b"\x03") + t(0x31, b"") + t(0x30, b"") + t(0x31, si_good + si_weak))
+        ci = t(0x30, t(0x06, bytes.fromhex("2a864886f70d010702")) + t(0xA0, sd))
+        self.assertIn("made over MD5 ", KI.weak_signer_digest(t(0x30, t(0x30, t(0x02, b"\x00")) + ci)))
+        sd = t(0x30, t(0x02, b"\x03") + t(0x31, b"") + t(0x30, b"") + t(0x31, si_weak + si_good))   # and the first
         ci = t(0x30, t(0x06, bytes.fromhex("2a864886f70d010702")) + t(0xA0, sd))
         self.assertIn("made over MD5 ", KI.weak_signer_digest(t(0x30, t(0x30, t(0x02, b"\x00")) + ci)))
 
@@ -57,11 +97,17 @@ class TheSignersDigest(unittest.TestCase):
             sd = t(0x30, t(0x31, si_set_value))
             return t(0x30, status + t(0x30, t(0x06, b"\x2a") + t(0xA0, sd)))
         for bad in (reply_with_digest(OIDS["sha256"], sis=0),                       # no SignerInfo
+                    reply_with_digest(OIDS["sha256"], si_tag=0x31),                 # a SignerInfo that is a SET
+                    reply_with_digest(OIDS["sha256"], content_tag=0xA1),            # the content under another tag
+                    reply_with_digest(OIDS["sha256"], token_tag=0x31),              # the token under another tag
                     reply_with_digest(OIDS["sha256"]) + b"\x00",                    # bytes after the reply
                     t(0x30, status + t(0x30, t(0x06, b"\x2a") + t(0x04, b""))),     # content not [0]
                     resp(t(0x30, t(0x02, b"\x01"))),                                # SignerInfo without digestAlgorithm
                     resp(t(0x30, t(0x02, b"\x01") + t(0x80, b"\x01") + t(0x30, t(0x04, b"")))),   # algorithm not an OID
-                    resp(t(0x04, b"x"))):                                           # SignerInfo not a SEQUENCE
+                    resp(t(0x04, b"x")),                                            # SignerInfo not a SEQUENCE
+                    t(0x30, b""),                                                   # no status
+                    t(0x30, status + t(0x31, b"")),                                 # the second element is not a token
+                    t(0x30, KI._one(reply_with_digest(OIDS["sha256"]), "r", 0x30) + t(0x05, b""))):   # a third element
             self.assertIsNotNone(KI.weak_signer_digest(bad), bad.hex())
 
     def test_a_rejection_without_a_token_is_left_to_the_status(self):
@@ -88,6 +134,18 @@ class RealTokens(unittest.TestCase):
                "-in", lab.j("tst_in.der"), "-outform", "DER", "-out", lab.j("ski1.der"))
         ski1 = K.reply(open(lab.j("ski1.der"), "rb").read())
         ca = lab.j("ca.crt")
+        # the same two SHA-1 tokens with sha1WithRSAEncryption written where the digest is named (the SignerInfo and
+        # digestAlgorithms, which no signature covers): openssl verifies them as SHA-1 (`verified: True` on 7884846)
+        for name, tok in (("ias", tsr1), ("ski", ski1)):
+            alias = with_digest_oid(tok, "2a864886f70d010105")
+            with open(lab.j("alias.der"), "wb") as f:
+                f.write(KI._tlv(0x30, KI._items(KI._one(alias, "r", 0x30), "r")[1][1]))   # the token of the reply
+            K._run(K.EXE, "cms", "-verify", "-noverify", "-inform", "DER", "-in", lab.j("alias.der"), "-binary", "-out",
+                   lab.j("alias.out"))   # positive control: raises unless openssl takes the signature
+            v = T.verify(base64.b64encode(alias).decode(), K.DIGEST, ca_file=ca)
+            self.assertIs(v["verified"], False, (name, v))
+            self.assertEqual(v["reason"], "the token's signature is made over the algorithm 1.2.840.113549.1.1.5 "
+                                          "(SignerInfo digestAlgorithm): not taken since 0.16.0")
         for tok, want in ((tsr256, True), (ski256, True), (tsr1, False), (ski1, False)):
             v = T.verify(base64.b64encode(tok).decode(), K.DIGEST, ca_file=ca)
             self.assertIs(v["verified"], want, v)
