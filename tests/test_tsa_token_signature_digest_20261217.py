@@ -5,6 +5,7 @@ MD4, MD5 and SHA-1 are named) is not verified. `-auth_level 1` looks at the cert
 e23b63d: a token of `openssl ts -reply` with `signer_digest = sha1` was `verified: True`, in both forms of `sid`."""
 import base64
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -140,12 +141,20 @@ class RealTokens(unittest.TestCase):
             alias = with_digest_oid(tok, "2a864886f70d010105")
             with open(lab.j("alias.der"), "wb") as f:
                 f.write(KI._tlv(0x30, KI._items(KI._one(alias, "r", 0x30), "r")[1][1]))   # the token of the reply
-            K._run(K.EXE, "cms", "-verify", "-noverify", "-inform", "DER", "-in", lab.j("alias.der"), "-binary", "-out",
-                   lab.j("alias.out"))   # positive control: raises unless openssl takes the signature
+            # positive control, where openssl did sign the token over SHA-1 when asked: it takes the alias. On
+            # 2026-12-17 the Windows runners (OpenSSL 4.1.0) exited 4 here, as openssl does when the signature under the
+            # alias is not SHA-1 (measured on 3.0.22 with a SHA-256 token); the refusal below is asserted either way
+            r = subprocess.run((K.EXE, "cms", "-verify", "-noverify", "-inform", "DER", "-in", lab.j("alias.der"),
+                                "-binary", "-out", lab.j("alias.out")), capture_output=True)
+            if KI.weak_signer_digest(tok):
+                self.assertEqual(r.returncode, 0, r.stderr)
             v = T.verify(base64.b64encode(alias).decode(), K.DIGEST, ca_file=ca)
             self.assertIs(v["verified"], False, (name, v))
             self.assertEqual(v["reason"], "the token's signature is made over the algorithm 1.2.840.113549.1.1.5 "
                                           "(SignerInfo digestAlgorithm): not taken since 0.16.0")
+        # where openssl did not sign over SHA-1 when asked (OpenSSL 4.1.0 on the Windows runners gave a SHA-256 token
+        # in agent-payment-chain on 2026-12-17) the name SHA-1 is written in, so the refusal is asserted on every openssl
+        tsr1, ski1 = (t if KI.weak_signer_digest(t) else with_digest_oid(t, "2b0e03021a") for t in (tsr1, ski1))
         for tok, want in ((tsr256, True), (ski256, True), (tsr1, False), (ski1, False)):
             v = T.verify(base64.b64encode(tok).decode(), K.DIGEST, ca_file=ca)
             self.assertIs(v["verified"], want, v)
