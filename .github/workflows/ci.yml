@@ -153,17 +153,16 @@ jobs:
           OE_REQUIRE_SHA1_TOKEN: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           fail=0
-          for f in tests/test_*.py; do
-            args=""; [ "$f" = "tests/test_receipt_exit74.py" ] && args="TestPython TestPythonAAT"
-            echo "::group::$f"
-            # at most OE_TEST_FILE_TIMEOUT s per file (18/12: three macOS 26 Intel runners were lost after ~50 min and took
-            # the log with them); the file runs as before, a parent stops it: SIGABRT first where faulthandler can print
-            # the traceback, then kill. 900 s: the slowest file took 96 s on macOS 26 Intel.
-            python -c '
+          # at most OE_TEST_FILE_TIMEOUT s per file (18/12: three macOS 26 Intel runners were lost after 45 to 54 min and
+          # took the log with them); the file runs as before, a parent stops it: SIGABRT first where faulthandler can
+          # print the traceback, then kill, on POSIX of its whole process group (what the file started ends with it).
+          # 900 s: the slowest file took 296 s (macOS 26 Intel, Python 3.9, run 50295995773).
+          limit='
           import os, signal, subprocess, sys
-          p = subprocess.Popen([sys.executable, "-X", "faulthandler"] + sys.argv[1:])
+          t = int(os.environ.get("OE_TEST_FILE_TIMEOUT", "900"))
+          p = subprocess.Popen([sys.executable, "-X", "faulthandler"] + sys.argv[1:], start_new_session=os.name != "nt")
           try:
-              sys.exit(p.wait(timeout=int(os.environ.get("OE_TEST_FILE_TIMEOUT", "900"))))
+              sys.exit(p.wait(timeout=t))
           except subprocess.TimeoutExpired:
               print("::error::" + sys.argv[1] + " still running after the time limit", flush=True)
               if os.name != "nt":
@@ -172,7 +171,25 @@ jobs:
                       p.wait(10)
                   except subprocess.TimeoutExpired:
                       pass
-              p.kill(); p.wait(); sys.exit(124)' "$f" $args || { echo "::error::$f failed"; fail=1; }
+                  try:
+                      os.killpg(p.pid, signal.SIGKILL)
+                  except OSError:
+                      pass
+              p.kill(); p.wait(); sys.exit(124)'
+          # positive controls, on every runner: an exit code comes back as it is; a file that hangs is stopped at the
+          # limit with 124, does not go on (it would leave oe_limit.alive) and, on POSIX, shows the line where it hangs
+          printf 'import sys, time\nif sys.argv[1:] == ["hang"]:\n    time.sleep(8)\n    open(sys.argv[0][:-2] + "alive", "w").close()\nsys.exit(3)\n' > "$RUNNER_TEMP/oe_limit.py"
+          rc=0; python -c "$limit" "$RUNNER_TEMP/oe_limit.py" || rc=$?
+          [ "$rc" = 3 ] || { echo "::error::time limit: exit code 3 came back as $rc"; exit 1; }
+          rc=0; OE_TEST_FILE_TIMEOUT=2 python -c "$limit" "$RUNNER_TEMP/oe_limit.py" hang > "$RUNNER_TEMP/oe_limit.log" 2>&1 || rc=$?
+          sed 's/^::error::/control: /' "$RUNNER_TEMP/oe_limit.log"
+          [ "$rc" = 124 ] || { echo "::error::time limit: a file that hangs gave $rc, not 124"; exit 1; }
+          sleep 9; [ ! -e "$RUNNER_TEMP/oe_limit.alive" ] || { echo "::error::time limit: the file that hangs went on after the limit"; exit 1; }
+          [ "$RUNNER_OS" = "Windows" ] || grep -q 'oe_limit.py", line 3 in' "$RUNNER_TEMP/oe_limit.log" || { echo "::error::time limit: no traceback of the file that hangs"; exit 1; }
+          for f in tests/test_*.py; do
+            args=""; [ "$f" = "tests/test_receipt_exit74.py" ] && args="TestPython TestPythonAAT"
+            echo "::group::$f"
+            python -c "$limit" "$f" $args || { echo "::error::$f failed"; fail=1; }
             echo "::endgroup::"
           done
           exit $fail
