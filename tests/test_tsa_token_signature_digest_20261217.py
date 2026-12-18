@@ -146,10 +146,12 @@ class RealTokens(unittest.TestCase):
             # alias is not SHA-1 (measured on 3.0.22 with a SHA-256 token); the refusal below is asserted either way
             r = subprocess.run((K.EXE, "cms", "-verify", "-noverify", "-inform", "DER", "-in", lab.j("alias.der"),
                                 "-binary", "-out", lab.j("alias.out")), capture_output=True)
-            # OpenSSL 4.1.0 (Windows runners, 2026-12-17) does not fetch the alias as a digest ("unsupported"):
-            # there the alias passes nothing. Any other refusal fails the control
+            # OpenSSL 4.1.0 (Windows runners, 2026-12-17) does not fetch the alias as a digest ("unsupported ...
+            # Algorithm (sha1WithRSAEncryption"): there the alias passes nothing. "unsupported" alone is also in other
+            # refusals ("unsupported content type"), so the algorithm must be named; any other refusal fails the control
             if KI.weak_signer_digest(tok):
-                self.assertTrue(r.returncode == 0 or b"unsupported" in r.stderr, r.stderr)
+                self.assertTrue(r.returncode == 0 or (b"unsupported" in r.stderr
+                                                      and b"(sha1WithRSAEncryption" in r.stderr), r.stderr)
             v = T.verify(base64.b64encode(alias).decode(), K.DIGEST, ca_file=ca)
             self.assertIs(v["verified"], False, (name, v))
             self.assertEqual(v["reason"], "the token's signature is made over the algorithm 1.2.840.113549.1.1.5 "
