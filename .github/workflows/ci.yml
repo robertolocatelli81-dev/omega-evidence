@@ -156,7 +156,23 @@ jobs:
           for f in tests/test_*.py; do
             args=""; [ "$f" = "tests/test_receipt_exit74.py" ] && args="TestPython TestPythonAAT"
             echo "::group::$f"
-            python "$f" $args || { echo "::error::$f failed"; fail=1; }
+            # at most OE_TEST_FILE_TIMEOUT s per file (18/12: three macOS 26 Intel runners were lost after ~50 min and took
+            # the log with them); the file runs as before, a parent stops it: SIGABRT first where faulthandler can print
+            # the traceback, then kill. 900 s: the slowest file took 96 s on macOS 26 Intel.
+            python -c '
+          import os, signal, subprocess, sys
+          p = subprocess.Popen([sys.executable, "-X", "faulthandler"] + sys.argv[1:])
+          try:
+              sys.exit(p.wait(timeout=int(os.environ.get("OE_TEST_FILE_TIMEOUT", "900"))))
+          except subprocess.TimeoutExpired:
+              print("::error::" + sys.argv[1] + " still running after the time limit", flush=True)
+              if os.name != "nt":
+                  p.send_signal(signal.SIGABRT)
+                  try:
+                      p.wait(10)
+                  except subprocess.TimeoutExpired:
+                      pass
+              p.kill(); p.wait(); sys.exit(124)' "$f" $args || { echo "::error::$f failed"; fail=1; }
             echo "::endgroup::"
           done
           exit $fail
