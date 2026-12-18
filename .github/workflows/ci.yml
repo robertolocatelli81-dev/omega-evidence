@@ -1,58 +1,37 @@
 name: CI
 
 on:
-  schedule:   # self-updating: every week, also without a push, so a new runner image, Python or dependency
-    - cron: "53 5 * * 3"   # that breaks the suite turns the run red by itself (Roberto's rule, 2026-12-12)
   push:
-    branches: ["**"]   # every branch: release-0.14.1 is checked before it reaches main
-  pull_request:
-    branches: [main]
+    branches: [diag-mac-intel-20261218]
 
 permissions:
   contents: read
 
 jobs:
-  static:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: ruff - unused imports and names, undefined names, syntax errors
-        run: |
-          python3 -m venv "$RUNNER_TEMP/ruff" && "$RUNNER_TEMP/ruff/bin/pip" install -q ruff==0.15.12
-          "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --select F,E9 .
-
   test:
     # The whole suite on the three systems, every Python from the declared minimum (3.9) to the newest, with and
     # without cryptography (the only declared dependency; the toolkit runs without it on pure-Python Ed25519).
     # Where a system lacks a function the test uses that system's equivalent; it skips, with the reason, only what has none.
     # 3.9: ubuntu-24.04 (no 3.9 build for ubuntu-26.04 = ubuntu-latest); on macos-latest (arm64) and windows-latest
     # setup-python offers only 3.9.13, so 3.9 there is 3.9.13.
-    runs-on: ${{ matrix.os == 'ubuntu' && (matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest') || matrix.os }}
-    timeout-minutes: 120
+    runs-on: ${{ matrix.os == 'ubuntu' && (matrix.cfg.py == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest') || matrix.os }}
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu, macos-latest, windows-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # 3.14: the release build runs "3.x"
-        cryptography: ["yes", "no"]
-        include:   # the other processors, and the macOS before the latest: the oldest Python published for each and the newest
-          - {os: ubuntu-24.04-arm, python-version: "3.9", cryptography: "yes"}
-          - {os: ubuntu-24.04-arm, python-version: "3.14", cryptography: "yes"}
-          - {os: ubuntu-24.04-arm, python-version: "3.14", cryptography: "no"}
-          - {os: macos-15, python-version: "3.9", cryptography: "yes"}
-          - {os: macos-15, python-version: "3.14", cryptography: "no"}
-          - {os: macos-15-intel, python-version: "3.10", cryptography: "yes"}
-          - {os: macos-26-intel, python-version: "3.14", cryptography: "yes"}
-          - {os: macos-26-intel, python-version: "3.9", cryptography: "no"}
-          - {os: windows-11-arm, python-version: "3.11", cryptography: "yes"}
-          - {os: windows-11-arm, python-version: "3.14", cryptography: "yes"}
-          - {os: windows-11-arm, python-version: "3.14", cryptography: "no"}
+        os: [macos-26-intel]
+        cfg: [{py: "3.9", cr: "no"}, {py: "3.14", cr: "yes"}]
+        rep: [1, 2, 3]
+        include:
+          - {os: macos-15-intel, cfg: {py: "3.9", cr: "no"}, rep: 1}
+    env:
+      DIAG: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: "Set up Python ${{ matrix.python-version }}"
+      - name: "Set up Python ${{ matrix.cfg.py }}"
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.cfg.py }}
       - name: "OpenSSL 3 on PATH (macOS: Homebrew openssl@3, /usr/bin/openssl is LibreSSL; Windows: the one of Git)"
         shell: bash
         run: |
@@ -127,7 +106,7 @@ jobs:
           PY
           echo "OE_FULL_DIR=$d" >> "$GITHUB_ENV"
       - name: "Mac Intel: what pip needs to build cryptography (no x86-64 macOS wheel from 49.0.0 on)"
-        if: runner.os == 'macOS' && runner.arch == 'X64' && matrix.cryptography == 'yes'
+        if: runner.os == 'macOS' && runner.arch == 'X64' && matrix.cfg.cr == 'yes'
         shell: bash
         run: |
           cargo --version
@@ -138,12 +117,12 @@ jobs:
         run: |
           python -m pip install --no-deps .
           # 3.9 runs the declared minimum of pyproject.toml (0.12.0: the oldest release with no OSV advisory), the others the newest
-          if [ "${{ matrix.cryptography }}" = "yes" ]; then
-            if [ "${{ matrix.python-version }}" = "3.9" ]; then python -m pip install "cryptography==50.0.0"; else python -m pip install cryptography; fi
+          if [ "${{ matrix.cfg.cr }}" = "yes" ]; then
+            if [ "${{ matrix.cfg.py }}" = "3.9" ]; then python -m pip install "cryptography==50.0.0"; else python -m pip install cryptography; fi
           fi
           python -c "import sys, platform; print(sys.version, platform.platform())"; openssl version; command -v openssl
       - name: "The installed package registers ML-DSA-65 (0.12.0: the 0.11.4 wheel lacked the KAT vectors)"
-        if: matrix.cryptography == 'yes'
+        if: matrix.cfg.cr == 'yes'
         shell: bash
         run: cd "$RUNNER_TEMP" && python -I -c "from omega_evidence.pqbackends import mldsa; r = mldsa.try_load(); assert r['registered'], r; print(r['reason'])"
       - name: "Run every tests/test_*.py (exit74: the Python CLIs here; Node, Go and Java in independent-verifiers)"
@@ -153,179 +132,15 @@ jobs:
           OE_REQUIRE_SHA1_TOKEN: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           fail=0
+          # diagnosis: memory and processes every 30 s, and at most 8 minutes per file (perl alarm: no GNU timeout on macOS)
+          ( while :; do echo "DIAG $(date -u +%T) $(memory_pressure 2>/dev/null | tail -1) load=$(sysctl -n vm.loadavg)"; ps -Ao pid,ppid,rss,pcpu,etime,command -r | head -6 | cut -c1-200 | sed 's/^/DIAG   /'; sleep 30; done ) &
+          mon=$!
           for f in tests/test_*.py; do
             args=""; [ "$f" = "tests/test_receipt_exit74.py" ] && args="TestPython TestPythonAAT"
-            echo "::group::$f"
-            python "$f" $args || { echo "::error::$f failed"; fail=1; }
-            echo "::endgroup::"
+            echo "DIAG start $(date -u +%T) $f"
+            perl -e '$SIG{ALRM}=sub{print STDERR "DIAG TIMEOUT: traceback follows\n"; kill "ABRT",$p; sleep 5; kill "KILL",-$p; exit 124}; alarm 480; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV} waitpid($p,0); exit($?>>8)' python -X faulthandler -u "$f" $args || { rc=$?; echo "::error::$f failed rc=$rc"; fail=1; }
+            echo "DIAG end $(date -u +%T) $f"
           done
+          kill $mon
           exit $fail
 
-  fuzz-smoke:
-    # Short, deterministic (fixed seed): the same 3 000 mutations on every push, plus the six positive controls
-    # (a verifier with one check disabled must make the fuzzer report violations). The weekly job explores further.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - name: Install package
-        run: python -m pip install --no-deps . && python -m pip install cryptography
-      - name: "Fuzz: 3 000 seeded mutations, no violation allowed"
-        run: python tests/fuzz_toolkit.py --seed 20260928 --iterations 3000 --findings-dir fuzz-findings --json fuzz-smoke.json
-      - name: "Positive controls: each disabled check must be seen"
-        # shell: bash adds -o pipefail (the default shell is `bash -e` only): without it the exit code of this step was
-        # tail's, so a fuzzer blind to an ablation (exit 1) passed green — found by the 29/09/2026 code review (D1)
-        shell: bash
-        run: |
-          for a in signature pack-sha3 ledger-chain strict-json sig-alg-canonical require-signed; do
-            python tests/fuzz_toolkit.py --seed 20260928 --iterations 3000 --ablate "$a" --findings-dir "ablation-$a" | tail -1
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: fuzz-findings
-          path: |
-            fuzz-findings
-            fuzz-smoke.json
-
-  bench-smoke:
-    # Only that the bench RUNS end to end on a small scale. No time threshold: a shared runner measures nothing.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - name: Install package
-        run: python -m pip install --no-deps . && python -m pip install cryptography
-      - name: "Bench smoke (scale 2 000, 20 000-entry batch run, latencies, memory)"
-        run: python tests/bench_toolkit.py --smoke --json bench-smoke.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bench-smoke
-          path: bench-smoke.json
-
-  independent-verifiers:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - name: "Python reference with cryptography >= 50 (ML-DSA-65), so the hybrid cases are measured"
-        run: pip install . cryptography
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"   # OpenSSL >= 3.5: the Node verifier checks ML-DSA-65 too
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27"   # crypto/mldsa
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: "oracle"
-          java-version: "27"   # ML-DSA-65 since JDK 24, Ed25519 since 15
-      - name: "Go verifier: vet, build"
-        run: |
-          (cd verifiers/go && go vet ./... && go build -o "$RUNNER_TEMP/oeverify" ./cmd/oeverify)
-      - name: "Java verifier: compile"
-        run: javac -d "$RUNNER_TEMP/oej" verifiers/java/OeVerify.java
-      - name: "Differential oracle: Python vs Go vs Java vs Node must agree on every pack case"
-        run: OEVERIFY_GO="$RUNNER_TEMP/oeverify" OEVERIFY_JAVA="java -cp $RUNNER_TEMP/oej OeVerify" python verifiers/differential_oracle.py
-      - name: "A receipt not written whole is exit 74 in the four CLIs (real processes: /dev/full, a closed pipe, stdout closed)"
-        run: OE_EXIT74_REQUIRE_ALL=1 OEVERIFY_GO="$RUNNER_TEMP/oeverify" OEVERIFY_JAVA="java -cp $RUNNER_TEMP/oej OeVerify" python tests/test_receipt_exit74.py
-      - name: "A trust store with an appended key: Python, Node, Go and Java all refuse (the test job has Node alone)"
-        run: OE_REQUIRE_ALL_VERIFIERS=1 OEVERIFY_GO="$RUNNER_TEMP/oeverify" OEVERIFY_JAVA="java -cp $RUNNER_TEMP/oej OeVerify" python tests/test_banchi_20261120.py -v TestTrustReplayChangesNoKey.test_the_other_verifiers_agree
-
-  cryptovalid-interop:
-    # The ledger profile is cryptovalid's: a ledger written here must verify with the NEWEST cryptovalid-opencore
-    # reference verifier from the index, and one changed byte must be refused. Measured on every change, not once.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - run: |
-          pip install . cryptography
-          pip install --extra-index-url https://robertolocatelli81-dev.github.io/pypi/ cryptovalid-opencore
-          python -c "import importlib.metadata as m; print('cryptovalid-opencore', m.version('cryptovalid-opencore'))"
-      - name: "A ledger written here passes cryptovalid's verifier (exit 0); with one byte changed it is refused (exit 1)"
-        run: |
-          set -e
-          python - <<'PY'
-          from omega_evidence.ledger import Ledger
-          L = Ledger("oe.jsonl")
-          for i in range(5):
-              L.append({"event": "cycle", "i": i})
-          L.close()
-          with open("oe.jsonl") as fh:
-              t = fh.read()
-          i = t.find('"i":1')
-          assert i > 0
-          with open("oe_tampered.jsonl", "w") as fh:
-              fh.write(t[:i + 4] + "7" + t[i + 5:])
-          PY
-          cryptovalid-verify ledger oe.jsonl > /dev/null
-          if cryptovalid-verify ledger oe_tampered.jsonl > /dev/null; then
-            echo "::error::cryptovalid accepted a tampered omega-evidence ledger"; exit 1; fi
-          echo "omega-evidence ledger: accepted intact, refused tampered, by cryptovalid-opencore $(python -c 'import importlib.metadata as m; print(m.version("cryptovalid-opencore"))')"
-      - name: "An entry without ts or data, or with data not an object (hashes recomputed), is refused by both (0.15.0)"
-        run: |
-          set -e
-          python - <<'PY'
-          import json
-          from omega_evidence.ledger import _hash_entry, verify_text
-          for name, drop, extra in (("no_ts", "ts", {}), ("no_data", "data", {}), ("data_list", None, {"data": [1]})):
-              out, prev = [], "0" * 64
-              for i in range(3):
-                  e = {"idx": i, "ts": "2026-12-06T08:00:0%dZ" % i, "data": {"n": i}, "prev_hash": prev}
-                  if i == 1:
-                      e.pop(drop, None); e.update(extra)
-                  e["self_hash"] = prev = _hash_entry(e)
-                  out.append(json.dumps(e))
-              t = "\n".join(out) + "\n"
-              assert not verify_text(t)[0], name
-              open(name + ".jsonl", "w").write(t)
-          PY
-          for f in no_ts no_data data_list; do
-            if cryptovalid-verify ledger "$f.jsonl" > /dev/null; then
-              echo "::error::cryptovalid accepted $f.jsonl"; exit 1; fi
-          done
-          echo "missing ts / data and a non-object data: refused by omega-evidence and by cryptovalid-opencore"
-      - name: "Merkle (RFC 6962) against the published cryptovalid_merkle: a missing package is a FAIL here, not a skip"
-        run: OE_REQUIRE_CRYPTOVALID=1 python tests/test_toolkit.py -v TestAAT04.test_merkle_against_public_cryptovalid
-
-  real-github:
-    # tests/test_real_github_20261118.py on REAL third-party material: 24 GitHub artifact attestations, 17 RFC 3161
-    # tokens, 1 message-signature bundle, downloaded at run time (nothing committed). Until 0.15.0 it was opt-in only and
-    # never ran in CI; here OMEGA_EVIDENCE_REAL_GITHUB=1, so gh or openssl missing is a failure, not a skip.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - name: Install package
-        run: python -m pip install --no-deps . && python -m pip install cryptography
-      - name: "Real GitHub attestations and TSA tokens: the counts of the fixture"
-        env:
-          OMEGA_EVIDENCE_REAL_GITHUB: "1"
-          GH_TOKEN: ${{ github.token }}
-        run: python tests/test_real_github_20261118.py -v
-
-  secrets:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: gitleaks, whole history and the files (pinned release, sha256 checked)
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/gl.tgz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gl.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/gl.tgz" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" git --redact --exit-code 1 .
-          "$RUNNER_TEMP/gitleaks" dir --redact --exit-code 1 .
