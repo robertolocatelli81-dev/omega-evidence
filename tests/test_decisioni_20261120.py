@@ -765,11 +765,13 @@ class TemporaryFilesAreRemoved(unittest.TestCase):
             p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests", "fuzz_toolkit.py"), "--seed", "1", "--iterations",
                                   "500000"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, cwd=ROOT,
                                  creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if win else 0)
-            for _ in range(2400):                                       # up to 120 s: a macOS runner took over 30 s to start it
-                if os.listdir(probe):
-                    break
+            # until the corpus is there or the fuzzer has ended, up to 300 s: a macOS runner took over 30 s to start it,
+            # a macOS 26 Intel one over 120 s (18/12/2026, CI 50371290496), and a fixed wait made a slow start a failure
+            end = time.monotonic() + 300
+            while not os.listdir(probe) and p.poll() is None and time.monotonic() < end:
                 time.sleep(0.05)
-            self.assertEqual(len(os.listdir(probe)), 1)                # control: the corpus is there while it runs
+            self.assertEqual(len(os.listdir(probe)), 1,                # control: the corpus is there while it runs
+                             ("the fuzzer ended first" if p.poll() is not None else "still no corpus after 300 s", s))
             time.sleep(0.5)
             p.send_signal(s)
             _, err = p.communicate(timeout=60)
