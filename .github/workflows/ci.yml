@@ -21,7 +21,7 @@ jobs:
       matrix:
         os: [macos-26-intel]
         cfg: [{py: "3.9", cr: "no"}, {py: "3.14", cr: "yes"}]
-        rep: [1, 2, 3]
+        rep: [1, 2, 3, 4, 5, 6]
         include:
           - {os: macos-15-intel, cfg: {py: "3.9", cr: "no"}, rep: 1}
     env:
@@ -133,7 +133,7 @@ jobs:
         run: |
           fail=0
           # diagnosis: memory and processes every 30 s, and at most 8 minutes per file (perl alarm: no GNU timeout on macOS)
-          ( while :; do echo "DIAG $(date -u +%T) $(memory_pressure 2>/dev/null | tail -1) load=$(sysctl -n vm.loadavg)"; ps -Ao pid,ppid,rss,pcpu,etime,command -r | head -6 | cut -c1-200 | sed 's/^/DIAG   /'; sleep 30; done ) &
+          ( set +e +o pipefail; while :; do echo "DIAG $(date -u +%T) $(memory_pressure 2>/dev/null | tail -1) load=$(sysctl -n vm.loadavg)"; ps -Ao pid,ppid,rss,pcpu,etime,command -r | head -6 | cut -c1-200 | sed 's/^/DIAG   /'; sleep 30; done ) &
           mon=$!
           for f in tests/test_*.py; do
             args=""; [ "$f" = "tests/test_receipt_exit74.py" ] && args="TestPython TestPythonAAT"
@@ -141,6 +141,6 @@ jobs:
             perl -e '$SIG{ALRM}=sub{print STDERR "DIAG TIMEOUT: traceback follows\n"; kill "ABRT",$p; sleep 5; kill "KILL",-$p; exit 124}; alarm 480; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV} waitpid($p,0); exit($?>>8)' python -X faulthandler -u "$f" $args || { rc=$?; echo "::error::$f failed rc=$rc"; fail=1; }
             echo "DIAG end $(date -u +%T) $f"
           done
-          kill $mon
+          kill $mon 2>/dev/null || true
           exit $fail
 
