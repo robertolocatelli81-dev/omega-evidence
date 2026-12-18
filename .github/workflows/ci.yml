@@ -148,6 +148,9 @@ jobs:
         run: cd "$RUNNER_TEMP" && python -I -c "from omega_evidence.pqbackends import mldsa; r = mldsa.try_load(); assert r['registered'], r; print(r['reason'])"
       - name: "Run every tests/test_*.py (exit74: the Python CLIs here; Node, Go and Java in independent-verifiers)"
         shell: bash
+        env:
+          # on Linux a token of ts -reply not signed over SHA-1 when asked is a failure (tests/test_tsa_token_signature_digest_20261217.py)
+          OE_REQUIRE_SHA1_TOKEN: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           fail=0
           for f in tests/test_*.py; do

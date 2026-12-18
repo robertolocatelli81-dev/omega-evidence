@@ -110,6 +110,25 @@ class TheSignersDigest(unittest.TestCase):
                     t(0x30, status + t(0x31, b"")),                                 # the second element is not a token
                     t(0x30, KI._one(reply_with_digest(OIDS["sha256"]), "r", 0x30) + t(0x05, b""))):   # a third element
             self.assertIsNotNone(KI.weak_signer_digest(bad), bad.hex())
+        # each of the next four differs from a reply that is read (the twin, first) by one tag or one element only
+        oid = t(0x06, bytes.fromhex("2a864886f70d010702"))
+        alg = t(0x06, bytes.fromhex(OIDS["sha256"])) + t(0x05, b"")
+
+        def si(alg_tag=0x30):
+            return t(0x30, t(0x02, b"\x01") + t(0x80, b"\x01") + t(alg_tag, alg))
+
+        def sd(sis_tag=0x31, alg_tag=0x30):
+            return t(0x02, b"\x03") + t(0x31, b"") + t(0x30, b"") + t(sis_tag, si(alg_tag))
+
+        def whole(content, after=b""):
+            return t(0x30, status + t(0x30, oid + t(0xA0, content) + after))
+        self.assertIsNone(KI.weak_signer_digest(whole(t(0x30, sd()))))
+        for bad, why in ((whole(t(0x30, sd()), after=t(0x05, b"")), "the token's SignerInfo is not read"),   # a third element in ContentInfo
+                         (whole(t(0x30, sd(alg_tag=0x31))), "the token's SignerInfo is not read"),            # digestAlgorithm is a SET
+                         (whole(t(0x30, sd(sis_tag=0xA1))), "the token has no SignerInfo"),                   # the last element is not the SET
+                         (whole(t(0x31, sd())), "the token's SignerInfo is not read"),                        # SignedData is a SET
+                         (whole(t(0x30, sd()) + t(0x30, sd())), "the token's SignerInfo is not read")):       # two SignedData
+            self.assertEqual(KI.weak_signer_digest(bad), why, bad.hex())
 
     def test_a_rejection_without_a_token_is_left_to_the_status(self):
         self.assertIsNone(KI.weak_signer_digest(KI._tlv(0x30, KI._tlv(0x30, KI._tlv(0x02, b"\x02")))))
@@ -149,11 +168,20 @@ class RealTokens(unittest.TestCase):
             # OpenSSL 4.1.0 (Windows runners, 2026-12-17) does not fetch the alias as a digest ("unsupported ...
             # Algorithm (sha1WithRSAEncryption"): there the alias passes nothing. "unsupported" alone is also in other
             # refusals ("unsupported content type"), so the algorithm must be named; any other refusal fails the control
-            if KI.weak_signer_digest(tok):
-                self.assertTrue(r.returncode == 0 or (b"unsupported" in r.stderr
-                                                      and b"(sha1WithRSAEncryption" in r.stderr), r.stderr)
+            signed_sha1, took = bool(KI.weak_signer_digest(tok)), r.returncode == 0
+            # which case ran is written in the log; where OE_REQUIRE_SHA1_TOKEN is set (the Linux runners of the CI) a
+            # token of `ts -reply` that openssl did not sign over SHA-1 when asked is a failure, so that the positive
+            # control cannot disappear on every system without a red job
+            sys.stderr.write("%s: signed over SHA-1 by openssl: %s; alias taken by openssl: %s ... "
+                             % (name, "yes" if signed_sha1 else "no", "yes" if took else "no"))
+            if name == "ias":
+                self.assertTrue(signed_sha1 or not os.environ.get("OE_REQUIRE_SHA1_TOKEN"),
+                                "openssl ts -reply did not sign over SHA-1 when asked (OE_REQUIRE_SHA1_TOKEN is set)")
+            if signed_sha1:
+                self.assertTrue(took or (b"unsupported" in r.stderr and b"(sha1WithRSAEncryption" in r.stderr), r.stderr)
             v = T.verify(base64.b64encode(alias).decode(), K.DIGEST, ca_file=ca)
             self.assertIs(v["verified"], False, (name, v))
+            self.assertIs(v["crypto_verified"], False, (name, v))
             self.assertEqual(v["reason"], "the token's signature is made over the algorithm 1.2.840.113549.1.1.5 "
                                           "(SignerInfo digestAlgorithm): not taken since 0.16.0")
         # where openssl did not sign over SHA-1 when asked (OpenSSL 4.1.0 on the Windows runners gave a SHA-256 token
@@ -162,6 +190,7 @@ class RealTokens(unittest.TestCase):
         for tok, want in ((tsr256, True), (ski256, True), (tsr1, False), (ski1, False)):
             v = T.verify(base64.b64encode(tok).decode(), K.DIGEST, ca_file=ca)
             self.assertIs(v["verified"], want, v)
+            self.assertIs(v["crypto_verified"], want, v)
             if not want:
                 self.assertEqual(v["reason"], "the token's signature is made over SHA-1 (SignerInfo digestAlgorithm): not taken since 0.16.0")
 
