@@ -765,17 +765,30 @@ class TemporaryFilesAreRemoved(unittest.TestCase):
             p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tests", "fuzz_toolkit.py"), "--seed", "1", "--iterations",
                                   "500000"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, cwd=ROOT,
                                  creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if win else 0)
-            # until the corpus is there or the fuzzer has ended, up to 300 s: a macOS runner took over 30 s to start it,
-            # a macOS 26 Intel one over 120 s (18/12/2026, CI 50371290496), and a fixed wait made a slow start a failure
+            # until the fuzzer's own folder is there or the fuzzer has ended, up to 300 s (a macOS runner took over 30 s
+            # to start it). Its folder, not "anything": tempfile first writes a file in TMPDIR and removes it, and a wait
+            # for any entry can end on one that is gone at the next listing (CI 50371290496, macOS 26 Intel: "0 != 1"
+            # 22 s into this file, not after 120 s; the same here in 5 of 24 runs with that file made to last 30 ms, the
+            # folder to come 3 s later and each listing to take 40 ms more)
             end = time.monotonic() + 300
-            while not os.listdir(probe) and p.poll() is None and time.monotonic() < end:
+            while True:
+                seen, rc = os.listdir(probe), p.poll()
+                corpus = [n for n in seen if n.startswith("oe-fuzz-")]
+                if corpus or rc is not None or time.monotonic() >= end:
+                    break
                 time.sleep(0.05)
-            self.assertEqual(len(os.listdir(probe)), 1,                # control: the corpus is there while it runs
-                             ("the fuzzer ended first" if p.poll() is not None else "still no corpus after 300 s", s))
+            if len(corpus) != 1:                                        # control: the corpus is there while it runs
+                p.kill()                                                # or it would go on alone for its 500 000 iterations
+                _, err = p.communicate()
+                self.fail(("the fuzzer ended first" if rc is not None else "still no corpus after 300 s", s, rc, seen,
+                           err.decode("utf-8", "replace")[-600:]))
             time.sleep(0.5)
+            running = p.poll() is None                                  # a fuzzer that ended by itself shows nothing
             p.send_signal(s)
             _, err = p.communicate(timeout=60)
-            self.assertEqual(os.listdir(probe), [], (s, p.returncode, err.decode("utf-8", "replace")[-600:]))
+            tail = (s, p.returncode, err.decode("utf-8", "replace")[-600:])
+            self.assertTrue(running, ("the fuzzer ended before the signal",) + tail)
+            self.assertEqual(os.listdir(probe), [], tail)
 
     def test_the_fuzzer_signal_handler_only_sets_a_flag(self):
         """fails on 0c56003: the handler raised SystemExit wherever the signal fell, also between os.open and its try
