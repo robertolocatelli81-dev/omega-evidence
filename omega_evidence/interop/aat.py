@@ -500,9 +500,11 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
             raise ValueError(f"the -{revision} form needs a principal (§3.1): " + probs[0]["why"]
                              + " — pass principal={principal_type, principal_id, authority_ref}, or revision=\"04\" for the form of 0.16.0")
         if not _SEMVER.match(agent_version):
-            raise ValueError("agent_version must be a Semantic Version (§3.1; semver.org 2.0.0)")
+            raise ValueError("agent_version must be a Semantic Version (§3.1; semver.org 2.0.0)"
+                             " — or revision=\"04\" for the form of 0.16.0")
         if trust_level in ("L2", "L3", "L4") and recording_component is None:
-            raise ValueError("at trust level L2 and above the records MUST be written by an independent component (§5.2, since -10): pass recording_component and its key")
+            raise ValueError("at trust level L2 and above the records MUST be written by an independent component (§5.2, since -10): pass recording_component and its key"
+                             " — or revision=\"04\" for the form of 0.16.0")
     chains: Dict[str, List[Dict[str, Any]]] = {}
     prevs: Dict[str, Dict[str, Any]] = {}
     seeds_seen: set = set()

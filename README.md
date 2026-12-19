@@ -179,13 +179,17 @@ without `trust_assignment` is a warning, a chain shorter than the anchored head 
 `trust_level` is — an omega record does not say on whose authority the agent acted, and it is never invented), a
 Semantic Version, `sequence_number`, `draft_revision` on the genesis, and at L2 and above a `recording_component` and a
 non-null `authority_ref`; without what the form needs the export is refused. `revision="04"` writes the form of
-0.8.0–0.16.0. **A change for callers: `from_omega` without `principal` now raises; pass `revision="04"` for the old form.**
+0.8.0–0.16.0. **A change for callers: `from_omega` without `principal` (or with an `agent_version` that is not a Semantic
+Version, or at L2 and above without `recording_component`) now raises; pass `revision="04"` for the old form.**
 
-**Chains already written (the -04 form).** Measured on 18 December 2026 against v0.16.0 (same inputs, the two trees in
-two processes): 104 exports with `revision="04"` are byte for byte the ones of 0.16.0; of 2,460 chains (60 written by
-0.16.0, signed and unsigned, and 40 seeded mutations of each) the 2,210 whose mutation adds nothing of -05 … -12 have
-the same `ok` and the same problems in both, and here one more warning (the inferred revision); the other 250 carry a
-field or an event of a later revision (`sequence_number`, `principal`, `platform_attestation`,
+**Chains already written (the -04 form).** Measured on 19 December 2026 against v0.16.0 (same inputs, the two trees in
+two processes, ES256 signed with the same deterministic nonce in both so that bytes compare): 240 exports with
+`revision="04"` (two ledgers; five trust levels; unsigned and ES256; with and without close, recording component and
+session ids; two agent versions) are byte for byte the ones of 0.16.0, and the 80 combinations 0.16.0 refuses are
+refused with the same message; of 1,476 chains (36 written by 0.16.0, signed and unsigned, and 40 seeded mutations of
+each) the 1,235 whose mutation adds nothing of -05 … -12 have the same `ok` and the same problems in both, and here one
+more warning (the inferred revision), two when a record carries a top-level member the draft does not define (113 of
+them: that member is now named, below); the other 241 carry a field or an event of a later revision (`sequence_number`, `principal`, `platform_attestation`,
 `prior_generation_tail`, `heartbeat`, `completeness_statement`; in the genesis `action_detail` also
 `heartbeat_interval_s` and `draft_revision`), which 0.16.0 hashed without checking or refused as
 out of vocabulary and this version checks. Two more changes: `from_jsonl` refuses an empty line inside a file and more
@@ -204,7 +208,7 @@ from its "no session close" warning): 148 of 182. A verifier that accepts everyt
 own corpus. No file of the corpus is in this repository (its code is BUSL-1.1; its README lets vectors, keys and notes
 be used to test any implementation); `tests/test_aat12_20261218.py` runs it when `OE_AAT_CONFORMANCE` names a clone at
 that commit. The six example records of Appendix A of -12 are not a verifiable chain (the text says the hashes are
-truncated; besides, `session_id` is not a UUID and the close record has no `session_hash`): read, not usable as vectors.
+truncated; besides, `session_id` is not a UUID): read, not usable as vectors.
 Other implementations found on 18 December 2026: `aat-mcp` 0.1.0 (PyPI, Apache-2.0, declares -06), run on the same
 bench on 19 December 2026 through an adapter that maps its accept to complete / no Merkle (it judges neither): 70 of
 182 (92 chains to reject accepted, 8 valid ones rejected, 12 accepted with another completeness; how much of that is
@@ -541,8 +545,9 @@ draft-sharif-agent-audit-trail-12 (the revision in force on the IETF datatracker
 declared by its genesis record or inferred, and the verdict names it (`revision`, `revision_basis`); what each of -05 …
 -12 adds and what the verifier does with it is in the table there. `tools/aat_conformance.py` runs the conformance corpus
 of the draft's author (fetched, not included; see NOTICE). `SOURCES.json` pins the draft at -12 and the corpus at its
-commit. **Changes for callers:** `from_omega` writes the -12 form and raises without `principal` (pass `revision="04"`
-for the form of 0.8.0–0.16.0, byte for byte the same); `from_jsonl` refuses an empty line inside a file and more than one
+commit. **Changes for callers:** `from_omega` writes the -12 form and raises without `principal`, with an `agent_version`
+that is not a Semantic Version, and at L2 and above without `recording_component` (each refusal names the way back:
+pass `revision="04"` for the form of 0.8.0–0.16.0, byte for byte the same); `from_jsonl` refuses an empty line inside a file and more than one
 final line end; the CSV `action_detail` is JCS, so characters above U+007F are written as themselves.
 
 ### 0.16.0 — security: a TSA chain or a token signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (18 December 2026)

@@ -29,6 +29,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from omega_evidence import agent, signing  # noqa: E402
 from omega_evidence.interop import aat  # noqa: E402
 
+try:
+    import cryptography  # noqa: F401
+    HAVE_CRYPTO = True
+except ImportError:
+    HAVE_CRYPTO = False
+
+
+class _NoCrypto:
+    """Without cryptography (the CI cells "cryptography: no"): a test that touches the ES256 key is skipped, the rest runs."""
+
+    def __get__(self, obj, owner):
+        raise unittest.SkipTest("cryptography absent: an ES256 key cannot be made here")
+
 HUMAN = {"principal_type": "human", "principal_id": "urn:user:alice", "authority_ref": "urn:authz:approval-1"}
 
 
@@ -65,8 +78,11 @@ class Base(unittest.TestCase):
         for k in range(3):
             log.record("bot", "sess-a", "tool_call", "res%d" % k, "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
         cls.entries = list(log._ledger.entries())
-        cls.priv, cls.pub = aat.generate_p256_keypair()
-        cls.kid = aat.p256_thumbprint(cls.pub)
+        if HAVE_CRYPTO:
+            cls.priv, cls.pub = aat.generate_p256_keypair()
+            cls.kid = aat.p256_thumbprint(cls.pub)
+        else:
+            cls.priv = cls.pub = cls.kid = _NoCrypto()
 
     @classmethod
     def tearDownClass(cls):

@@ -16,6 +16,12 @@ sys.path.insert(0, ROOT)
 from omega_evidence import agent, signing  # noqa: E402
 from omega_evidence.interop import aat  # noqa: E402
 
+try:
+    import cryptography  # noqa: F401
+    HAVE_CRYPTO = True
+except ImportError:
+    HAVE_CRYPTO = False
+
 HUMAN = {"principal_type": "human", "principal_id": "urn:user:alice", "authority_ref": "urn:authz:approval-1"}
 GOOD = {"scope": {"session_ids": ["s"]}, "as_of": "2026-12-19T10:00:00Z", "record_count": 0, "set_digest": "0" * 64}
 
@@ -94,6 +100,17 @@ class TestExportAndKeys(unittest.TestCase):
         self.assertTrue(any("base64url" in p["why"] for p in res["problems"]), res["problems"])     # the reason, not a crash caught later
         self.assertEqual(aat._ed25519_verify("@@not base64url@@", raw, bytes(32))[0], False)
 
+    def test_every_refusal_of_the_12_form_names_the_04_form(self):
+        """a 0.16.0 caller refused by the -12 form is told how to keep the old one, whichever rule refused it"""
+        for kw in ({}, {"principal": HUMAN, "agent_version": "1.0"},
+                   {"principal": HUMAN, "trust_level": "L2"}):
+            kw = dict({"agent_version": "1.2.3"}, **kw)
+            with self.assertRaisesRegex(ValueError, 'revision="04" for the form of 0.16.0', msg=kw):
+                aat.from_omega(self.entries, **kw)
+            old = {k: v for k, v in kw.items() if k != "principal"}
+            self.assertTrue(aat.from_omega(self.entries, revision="04", **old))      # control: the 04 form is written
+
+    @unittest.skipUnless(HAVE_CRYPTO, "cryptography absent: an ES256 key cannot be made here")
     def test_an_es256_signature_that_is_not_base64url_is_a_refusal_not_a_crash(self):
         priv, pub = aat.generate_p256_keypair()
         rec = next(iter(aat.from_omega(self.entries, "1.2.3", principal=HUMAN, private_key_pem=priv).values()))[0]

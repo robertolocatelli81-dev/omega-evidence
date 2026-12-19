@@ -22,6 +22,19 @@ sys.path.insert(0, ROOT)
 from omega_evidence import agent, signing  # noqa: E402
 from omega_evidence.interop import aat  # noqa: E402
 
+try:
+    import cryptography  # noqa: F401
+    HAVE_CRYPTO = True
+except ImportError:
+    HAVE_CRYPTO = False
+
+
+class _NoCrypto:
+    """Without cryptography (the CI cells "cryptography: no"): a test that touches the ES256 key is skipped, the rest runs."""
+
+    def __get__(self, obj, owner):
+        raise unittest.SkipTest("cryptography absent: an ES256 key cannot be made here")
+
 CORPUS_COMMIT = "c8e3d94741148cc662d4c3e86088fe968b33e3f4"
 REVS = aat.AAT_REVISIONS
 HUMAN = {"principal_type": "human", "principal_id": "urn:user:alice", "authority_ref": "urn:authz:approval-1"}
@@ -55,7 +68,10 @@ class Base(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.entries = _entries(cls._tmp.name)
-        cls.priv, cls.pub = aat.generate_p256_keypair()
+        if HAVE_CRYPTO:
+            cls.priv, cls.pub = aat.generate_p256_keypair()
+        else:
+            cls.priv = cls.pub = _NoCrypto()
 
     @classmethod
     def tearDownClass(cls):
