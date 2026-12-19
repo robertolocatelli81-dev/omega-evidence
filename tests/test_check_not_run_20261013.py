@@ -133,7 +133,7 @@ class TestCheckNotRun(unittest.TestCase):
         log = agent.AgentEvidenceLog(j("agent.jsonl"), runtime_id="rt-1")
         log.record("bot-7", "sess-a", "tool_call", "https://api.example/x", "rule-1", agent.Decision.ALLOW,
                    agent.Outcome.EXECUTED)
-        chain = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True).values()))
+        chain = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))
         last = json.loads(json.dumps(chain[-1]))   # a second chain: an external_timestamp on its close record
         imprint_r = hashlib.sha256(aat.jcs({k: v for k, v in last.items() if k not in ("signature", "signature_classical",
                                                                                      "batch", "external_timestamp")},

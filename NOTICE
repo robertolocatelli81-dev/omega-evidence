@@ -62,6 +62,16 @@ Third-party material included in this repository:
   835da66e062cca0933341ff85f7cd622528b1786, Apache-2.0), of the entry schemas of https://github.com/sigstore/rekor (commit
   74ade1158c7debdb838966981d7bfda830d77a1c, Apache-2.0) and of signed-note and tlog-checkpoint
   (https://github.com/C2SP/C2SP, commit 036496465e60816d209d67dbf550e5f3d7c79d81); no file of those projects is included.
+- omega_evidence/interop/aat.py reads the field names and follows the rules of the Internet-Draft
+  draft-sharif-agent-audit-trail, revisions -04 to -12 (R. Sharif; https://datatracker.ietf.org/doc/draft-sharif-agent-audit-trail/;
+  Copyright (c) IETF Trust and the persons identified as the document authors; BCP 78 and the IETF Trust's Legal
+  Provisions; -12 read on 19 December 2026, sha256 c257ba2ec55eee727fa86b3b61728d70385050ddc08ac82939e1765d53209769);
+  no text of the draft is included.
+  tools/aat_conformance.py and tests/test_aat12_20261218.py run the conformance corpus of the draft's author
+  (https://github.com/razashariff/aat-conformance, commit c8e3d94741148cc662d4c3e86088fe968b33e3f4; its code is
+  BUSL-1.1, whose Additional Use Grant allows testing and verification of Agent Audit Trail records, and its README lets
+  the vectors, keys and notes be used freely to test any implementation of the draft; both read on 19 December 2026): the corpus
+  is fetched by whoever runs the test, no file of it is included, and the adapter was written without reading its verifier.
 - tests: test vectors and examples copied from IETF RFCs (Copyright (c) IETF Trust and
   the persons identified as the document authors; BCP 78 and the IETF Trust's Legal
   Provisions): RFC 8032 §7.1 (Ed25519), RFC 7517 Appendix A.1 (an EC public key),

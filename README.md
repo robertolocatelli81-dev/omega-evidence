@@ -43,7 +43,7 @@ the index links carry `#sha256=` fragments, so pip verifies every download.
 | `interop.dsse` | A pack as a DSSE envelope over an in-toto Statement v1 (Ed25519), and the check of DSSE envelopes made by others: Ed25519 or ECDSA P-256 / SHA-256, with a public key or an X.509 certificate the caller gives (0.12.0) |
 | `interop.sigstore` | Reads a sigstore bundle v0.1–v0.3 (GitHub artifact attestations are such bundles) and checks offline the signature, the artifact digest and the RFC 3161 tokens; with a sigstore `trusted_root.json` the caller gives, also the certificate's chain and SCTs, the Rekor entries, the validity windows and the expected identity (0.16.0); what it did not check is listed in every result (0.12.0) |
 | `interop.sdjwt` | SD-JWT (RFC 9901) issue / verify, SD-JWT VC issuer JWS in EdDSA or ES256, the issuer key from the `x5c` chain under the caller's CA certificates (0.16.0), Key Binding JWT |
-| `interop.aat` | Export/verify **Agent Audit Trail** chains (draft-sharif-agent-audit-trail-**04**): JCS hash chain, record phases, §7 detail fields, ES256 / ML-DSA-65 / hybrid signatures resolved by RFC 7638 thumbprint, Merkle epochs (RFC 6962), tombstones, session close, JSONL/CSV |
+| `interop.aat` | Export/verify **Agent Audit Trail** chains (draft-sharif-agent-audit-trail-**12**; chains of -04 … -12 are read, each by its own revision): JCS hash chain, record phases, §7 detail fields, ES256 / Ed25519 / ML-DSA-65 / hybrid signatures resolved by RFC 7638 thumbprint, Merkle epochs (RFC 6962), tombstones, session close, JSONL/CSV |
 
 ## Graduated authenticity
 
@@ -131,7 +131,7 @@ The TSA certificates are in the trusted root (`gh attestation trusted-root`, `ti
 `tools/real_github_check.py` splits them into the two files. On 18 November 2026 this verified 25 of 25 real bundles
 of 24 public repositories and refused the 25 altered copies (0.12.0 section below).
 
-## Agent Audit Trail interop (draft -04, 2026-09-19)
+## Agent Audit Trail interop (draft -12 of 2026-12-11; reads -04 … -12)
 
 Compared with the 2026 field (observability schemas, security-event schemas, EU AI Act Art. 12, which applies to
 high-risk AI systems from 2 December 2027 for Annex III and 2 August 2028 for Annex I as amended by Regulation (EU)
@@ -139,17 +139,82 @@ high-risk AI systems from 2 December 2027 for Annex III and 2 August 2028 for An
 converged, the record has not. The Internet-Draft that proposes one is `draft-sharif-agent-audit-trail` (R. Sharif; an
 individual draft, not an IETF standard; -00 of 29 March 2026, **-04 of 15 September 2026, expires 19 March 2027**;
 the author has an IPR disclosure on the datatracker: reading, writing and verifying the format is what this module does).
-**The current revision is -09** (26 October 2026, expires 29 April 2027; IETF datatracker, read on 17 November 2026);
-this module still implements **-04**. What changed after -04, from the -09 change log, and how this -04 verifier
-answers (measured on 17 November 2026): -05 adds OPTIONAL `sequence_number`, heartbeat records, `prior_generation_tail`
-and JCS on export; -06 requires a tombstone in a signed chain to be signed anew by the deleting authority (this module
-already did so, below) and a verifier to report a chain that does not end in a close record as inconclusive (not
-reported here); -07 makes `principal` mandatory (records of -06 and earlier SHOULD read as "principal not recorded");
--08 adds an OPTIONAL `platform_attestation`; -09 removes `batch` before the §6.1 hash (this module already did) and adds
-`Ed25519` as an OPTIONAL `sig_alg`. A -05…-09 record carrying `sequence_number`, `principal` or `platform_attestation`
-verifies here with those fields hashed but not checked; a -07+ record WITHOUT `principal` is not flagged; a record
-signed with `Ed25519` is refused (`sig_alg not in the registry`).
-`omega_evidence.interop.aat` implements **-04**: it exports an `AgentEvidenceLog` ledger as AAT chains — one chain per
+**The current revision is -12** (11 December 2026, expires 14 June 2027; IETF datatracker, read on 18 December 2026:
+"Agent Audit Trail: A Tamper-Evident Record Format for Autonomous AI Systems"). Until 0.16.0 this module implemented -04.
+
+**Rule (written on 18 December 2026, before the code; unreleased after 0.16.0): a chain is judged by ONE revision of the draft, and the verdict
+names it.** The revision is the caller's (`verify_chain(revision="04" … "12")`, CLI `--revision`); else the one the
+genesis record declares in `action_detail.draft_revision` (`"draft-sharif-agent-audit-trail-NN"` — the draft has no
+revision marker, so this member is this module's own and its export writes it); else it is inferred with the draft's
+mixed-revision rule (§3.1): no record carries `principal` → **-06**, with the warning "principal not recorded" and the
+statement that what -07 … -12 require was NOT checked; otherwise -12. A revision outside the list, given or declared, is
+a problem, never a guess. The result carries `revision` and `revision_basis`. What each revision adds (from the diff of
+the nine texts -04 … -12 as published under https://www.ietf.org/archive/id/; the -12 text read has sha256
+`c257ba2ec55eee727fa86b3b61728d70385050ddc08ac82939e1765d53209769`) and what this verifier does with it:
+
+| from | the draft adds | `verify_chain` |
+|---|---|---|
+| -05 | OPTIONAL `sequence_number`; `prior_generation_tail`; heartbeat records and the genesis `heartbeat_interval_s`; JCS for the CSV `action_detail` (§10.4) | numbers: all records or none, an integer, 0 on the genesis, +1 (a deletion re-chained by hand is then a gap in the numbers); the tail only on a genesis, compared with `prior_tail_hash` when given, else "recorded, NOT verified" (`tail_signature` is never verified: the draft names neither its algorithm nor its encoding); a silence longer than `heartbeat_tolerance` × the cadence (default 2: the draft says "materially exceeds" and gives no number; 2 is what the author's corpus uses) is in `gaps` and `completeness` is `"gaps"`; `to_csv` writes JCS |
+| -06 | a tombstone in a signed chain carries a new signature of the deleting authority; a chain without a close record is inconclusive (§6.3 step 10) | tombstones as before (this module already required it); `completeness` is `complete`, `inconclusive` or `gaps`, and `require_complete=True` makes anything but `complete` a problem; `anchored_head={"record_hash", "record_count"}` (§6.3 step 9c): the record at that position must hash to it |
+| -07 | mandatory `principal` (`principal_type` human / organization / service / agent, `principal_id` a URI, `authority_ref` a string or null) | typed; a missing one is a problem. Two rules the text has had since -04 and 0.16.0 did not enforce are problems from this revision on, and not before (chains judged by -04 … -06 are judged as 0.16.0 judged them): `agent_version` is a Semantic Version 2.0.0 (§3.1), and `downgraded: true` appears only below L2 (§3.2; a warning before) |
+| -08 | OPTIONAL `platform_attestation` (`format` ear / ar4si, `result`, `bound_value`, `status`, `attested_at`); `recording_mode: "hardware-attested"` | shape (`attested_at` a date that exists), and the BINDING: `bound_value` must be the hash of the record before it, an unbound one is a problem (§5.4). On a record that carries a `batch` the draft asks for the epoch `merkle_root`: that binding is a problem here, not a pass — a batch object is neither hashed nor signed (anyone can attach one naming any root), and the root of an epoch that holds the record would depend on `bound_value` itself (until 19 December 2026 the unreleased prototype compared `bound_value` with the root the batch named, and a replayed attestation passed next to a batch naming its value). The `result` — a signed JWT or CWT of a RATS Verifier — is recorded, NOT verified. On a genesis without a batch the draft defines no head to bind to: a warning says the attestation is not bound. In hardware-attested mode the attestation is accepted on any record (the draft: in the genesis; there it cannot be bound). |
+| -09 | `Ed25519` as `sig_alg` | verified (over the 32-byte hash, like the others); its `signer_kid` is the RFC 7638 thumbprint with the members of RFC 8037 |
+| -10 | at L2 and above: independent recording is a MUST (§5.2), `authority_ref` MUST NOT be null (§3.1). The draft's own change log has no "-09 to -10" entry: read from the diff | both are problems from -10 (before: a warning, and nothing) |
+| -11 | completeness statements (§8.5: `scope`, `as_of`, `record_count`, `set_digest`) | typed, and recomputed when the scope is exactly this session (`{"session_ids": [the session]}`) over the records chained before the statement (declared reading: a record chained after it was produced after it, whatever its millisecond); when the digest differs, the count matches and records of the set are tombstones (§9.3: deleted after the statement — the leaf of §6.4 is over the whole record and the draft gives no rule to recompute it), the statement is reported as NOT checkable in a warning, with `checked: false` and the number of tombstones, and is not a problem: a lawful deletion does not make the chain invalid, and a statement that does not verify proves no absence; for any other scope the statement is typed and reported as "NOT checked here" — `completeness_set(statement, records)` recomputes it from the custodian's records (the draft orders them by timestamp and `prev_hash`, which leaves two genesis records of the same instant without an order: here the leaf hash decides, so the digest does not depend on the order the records are given in) |
+| -12 | the JCS numeric profile (§6.1: a verifier "MUST NOT silently coerce" a number outside it); the close record's summary fields are protected only if signed or anchored (§8.3) | an integer outside ±(2^53−1) is a problem (through -11: the warning of 0.13.0); any other number outside the profile is named in a warning and hashed with the one serialisation RFC 8785 gives it — declared reading: the draft's own fields (`risk_score`, `confidence`) are non-integers, so they are not refused; a close record neither signed (with a signature verified here) nor anchored gives `close_summary_protected: false` and a warning; completeness is never inferred from `record_count` |
+
+**Where a name the draft does not define is reported.** At the top level of a record (also a field of a
+later revision than the one the chain is judged by) it is in `unknown_fields` and in a warning: hashed and chained, not
+checked. Inside `principal`, `platform_attestation` and `prior_generation_tail` it is named in a warning; in the `scope`
+of a completeness statement it is a problem (the scope decides what is counted). Inside `action_detail` (the draft
+leaves it open to the implementation, reserving only the `aat_` prefix, which is refused) and inside `batch` a member
+the draft does not define is hashed and chained WITHOUT being named — measured on 19 December 2026. The export writes none.
+
+**Two readings, declared.** `strict=True` (the default) is what this module has always applied; `strict=False` (CLI
+`--draft-reading`) is the draft's minimum as its author's conformance corpus reads it: a hybrid record whose
+`signature_classical` fails is accepted on its ML-DSA-65 signature with a warning (§6.2 MAY), a `delegation` below L2
+without `trust_assignment` is a warning, a chain shorter than the anchored head is `gaps` and not a problem.
+
+**The export.** `from_omega(..., principal={...})` writes the -12 form: `principal` (declared by the caller, as
+`trust_level` is — an omega record does not say on whose authority the agent acted, and it is never invented), a
+Semantic Version, `sequence_number`, `draft_revision` on the genesis, and at L2 and above a `recording_component` and a
+non-null `authority_ref`; without what the form needs the export is refused. `revision="04"` writes the form of
+0.8.0–0.16.0. **A change for callers: `from_omega` without `principal` now raises; pass `revision="04"` for the old form.**
+
+**Chains already written (the -04 form).** Measured on 18 December 2026 against v0.16.0 (same inputs, the two trees in
+two processes): 104 exports with `revision="04"` are byte for byte the ones of 0.16.0; of 2,460 chains (60 written by
+0.16.0, signed and unsigned, and 40 seeded mutations of each) the 2,210 whose mutation adds nothing of -05 … -12 have
+the same `ok` and the same problems in both, and here one more warning (the inferred revision); the other 250 carry a
+field or an event of a later revision (`sequence_number`, `principal`, `platform_attestation`,
+`prior_generation_tail`, `heartbeat`, `completeness_statement`; in the genesis `action_detail` also
+`heartbeat_interval_s` and `draft_revision`), which 0.16.0 hashed without checking or refused as
+out of vocabulary and this version checks. Two more changes: `from_jsonl` refuses an empty line inside a file and more
+than one final line end (§10.1; a leading BOM is read over and the CLI says so), and the CSV `action_detail` is JCS —
+characters above U+007F are written as themselves, so a CSV written by 0.16.0 differs in those cells.
+
+**The author's conformance corpus** (`razashariff/aat-conformance`, commit `c8e3d94` of 1 November 2026, written for
+-09: 184 vectors, 182 normative; named in Appendix E of -12). Measured on 18 December 2026 with
+`tools/aat_conformance.py`, an adapter written from the corpus README and its `context.json` files without reading the
+corpus's own verifier: this version at `--revision 09` with the draft reading 182 of 182, with the
+strict reading 178 (the four declared above: vectors 010, 012, 167, 184); at -12 (and with no `--revision`: every vector
+carries `principal`), 169 — thirteen vectors written for -09 have a null `authority_ref` at L2 or above, non-conforming
+since -10 — and 166 with the strict reading, which is what `verify_chain` applies when nothing is passed. v0.16.0, whose
+`verify_chain` has none of these options, was measured with an adapter of its own (same key set, completeness read
+from its "no session close" warning): 148 of 182. A verifier that accepts everything scores 37 of 182 on this bench. The author's verifier gives 182 of 182 on its
+own corpus. No file of the corpus is in this repository (its code is BUSL-1.1; its README lets vectors, keys and notes
+be used to test any implementation); `tests/test_aat12_20261218.py` runs it when `OE_AAT_CONFORMANCE` names a clone at
+that commit. The six example records of Appendix A of -12 are not a verifiable chain (the text says the hashes are
+truncated; besides, `session_id` is not a UUID and the close record has no `session_hash`): read, not usable as vectors.
+Other implementations found on 18 December 2026: `aat-mcp` 0.1.0 (PyPI, Apache-2.0, declares -06), run on the same
+bench on 19 December 2026 through an adapter that maps its accept to complete / no Merkle (it judges neither): 70 of
+182 (92 chains to reject accepted, 8 valid ones rejected, 12 accepted with another completeness; how much of that is
+the distance between -06 and -09 was not separated); `cyl-castillo/agent-console` (exports -08) was NOT compared.
+
+**Not checked, at any revision:** the result of a platform attestation; `tail_signature`; a completeness statement
+whose scope is wider than the session; the deployment facts of §5.2 (which OS principal holds the recorder's key);
+§4.3. The draft is an individual Internet-Draft and may change again.
+
+`omega_evidence.interop.aat` exports an `AgentEvidenceLog` ledger as AAT chains — one chain per
 session, opened by a synthesised (and so labelled) genesis record and, on request, closed by a `session_end` record with
 the draft's `session_hash` — and verifies any AAT chain offline, fail-closed: chain (`prev_hash` = SHA-256 over the JCS
 of the previous record), vocabularies, UUID v4 identifiers, UTC monotonic timestamps, **`record_phase`** and the §4.2
@@ -261,7 +326,8 @@ verifiers cover packs); the draft may change again.
 ```python
 from omega_evidence.interop import aat
 chains = aat.from_omega(list(log._ledger.entries()), agent_version="1.2.3", trust_level="L1",
-                        private_key_pem=p256_priv, pq_signer=mldsa_signer, close=True)     # hybrid-signed, closed
+                        principal={"principal_type": "human", "principal_id": "urn:user:alice", "authority_ref": None},
+                        private_key_pem=p256_priv, pq_signer=mldsa_signer, close=True)     # -12 form, hybrid-signed, closed
 for session_id, chain in chains.items():
     kid = aat.p256_thumbprint(p256_pub); pkid = aat.mldsa65_thumbprint(pq_pub_raw)
     aat.verify_chain(chain, keys={kid: p256_pub, pkid: pq_pub_raw})          # {"ok": True, "hybrid_verified": N, ...}
@@ -467,6 +533,18 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
+### Unreleased — Agent Audit Trail: chains of draft -04 … -12, each judged by one revision (19 December 2026)
+
+Not in a release yet; the version in `pyproject.toml` is still 0.16.0. `omega_evidence.interop.aat` follows
+draft-sharif-agent-audit-trail-12 (the revision in force on the IETF datatracker, read on 19 December 2026; there is no
+-13), as the section "Agent Audit Trail interop" above writes it, rule first: a chain is judged by one revision, given,
+declared by its genesis record or inferred, and the verdict names it (`revision`, `revision_basis`); what each of -05 …
+-12 adds and what the verifier does with it is in the table there. `tools/aat_conformance.py` runs the conformance corpus
+of the draft's author (fetched, not included; see NOTICE). `SOURCES.json` pins the draft at -12 and the corpus at its
+commit. **Changes for callers:** `from_omega` writes the -12 form and raises without `principal` (pass `revision="04"`
+for the form of 0.8.0–0.16.0, byte for byte the same); `from_jsonl` refuses an empty line inside a file and more than one
+final line end; the CSV `action_detail` is JCS, so characters above U+007F are written as themselves.
+
 ### 0.16.0 — security: a TSA chain or a token signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (18 December 2026)
 
 - A token whose TSA certificate, or an intermediate below the root, is signed with MD5 was `verified: True` with `ca_file`
@@ -571,7 +649,7 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - It updates itself (it proposes, it does not apply): Dependabot every week for the Actions, pip and Go
   (`verifiers/go`); the CI also runs every Wednesday; `SOURCES.json` lists the drafts this toolkit reads and gitleaks, and
   `.github/workflows/sources-drift.yml` checks them every Wednesday with `fonti.py` of omega-nucleo-comune. On 2026-12-12
-  the Agent Audit Trail draft was at -12 (this toolkit reads -04); updating it is a change of its own.
+  the Agent Audit Trail draft was at -12 while this toolkit read -04; the unreleased version after 0.16.0 reads -04 … -12 (above).
 - **Windows: `MlDsaFileSigner.keygen` ran `icacls` by its bare name.** For a bare name Windows looks in the folder of
   python.exe and in the current folder before System32, so a program named `icacls.exe` left in the folder where keygen
   runs would have run instead, with the caller's rights (present since 0.14.1). icacls is now the one of the system

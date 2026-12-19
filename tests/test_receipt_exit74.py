@@ -101,7 +101,7 @@ def _build_fixtures(d):
     log = agent.AgentEvidenceLog(os.path.join(d, "agent.jsonl"), runtime_id="rt-1")
     log.record("bot-7", "sess-a", "tool_call", "https://api.example/x", "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
     log.record("bot-7", "sess-a", "file_write", "/tmp/out", "rule-2", agent.Decision.DENY, agent.Outcome.BLOCKED)
-    chain = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True).values()))
+    chain = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))
     FX["chain"] = os.path.join(d, "chain.jsonl")
     with open(FX["chain"], "w", encoding="utf-8") as f:
         f.write(aat.to_jsonl(chain))
@@ -528,7 +528,7 @@ class TestPython(_PackCLI):
         log.record("b\u00f6t", "sess-a", "tool_call", "x", "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
         ch = os.path.join(d, "c.jsonl")
         with open(ch, "w", encoding="utf-8") as f:
-            f.write(aat.to_jsonl(next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True).values()))))
+            f.write(aat.to_jsonl(next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))))
         text_path = os.path.join(d, "text")
         with open(text_path, "w", encoding="utf-8", newline="") as f:
             f.write(aat.to_csv(aat.from_jsonl(open(ch, encoding="utf-8").read())))
@@ -546,7 +546,13 @@ class TestPython(_PackCLI):
                 subprocess.run(argv, env=e, stdout=f, cwd=ROOT, timeout=120)
             with open(o, "rb") as f:
                 return f.read()
-        for enc in ("utf-8", "utf-16", "utf-32", "utf-8-sig", "latin-1", "ascii:backslashreplace"):
+        # action_detail is written as JCS (draft -05 section 10.4): its "\u2192" is now the character itself, which
+        # strict latin-1 cannot write. That is a receipt not written (74, nothing on stdout), never a shorter one
+        r = subprocess.run(cli, env=dict(os.environ, PYTHONIOENCODING="latin-1"), capture_output=True, cwd=ROOT, timeout=120)
+        self.assertEqual((r.returncode, r.stdout), (EX_IOERR, b""))
+        self.assertIn(b"receipt not written", r.stderr)
+        self.assertIn("\u2192", open(text_path, encoding="utf-8").read())
+        for enc in ("utf-8", "utf-16", "utf-32", "utf-8-sig", "latin-1:backslashreplace", "ascii:backslashreplace"):
             for dest in ("file", "append", "pipe"):
                 for env in self.BUFFERINGS:
                     a, b = out_of(cli, enc, dest, env), out_of(ref, enc, dest, env)
@@ -662,7 +668,7 @@ class TestPythonAAT(_Base):
         log.record("b\u00f6t", "sess-a", "tool_call", "x", "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
         ch = os.path.join(d, "c.jsonl")
         with open(ch, "w", encoding="utf-8") as f:
-            f.write(aat.to_jsonl(next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True).values()))))
+            f.write(aat.to_jsonl(next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))))
         p = subprocess.run(self.AAT + ["csv", ch], capture_output=True, cwd=ROOT, timeout=120, env=dict(os.environ, PYTHONIOENCODING="ascii"))
         err = p.stderr.decode("utf-8", "replace")
         self.assertEqual(p.returncode, EX_IOERR, err[-400:])

@@ -33,7 +33,7 @@ class TestBeyondSafeInt(unittest.TestCase):
     def _chain(self):
         with tempfile.TemporaryDirectory() as tmp:
             entries = list(test_toolkit.TestAATInterop._log(test_toolkit.TestAATInterop(), tmp)._ledger.entries())
-        return next(iter(aat.from_omega(entries, agent_version="1.0", close=True).values()))
+        return next(iter(aat.from_omega(entries, agent_version="1.0", close=True, revision="04").values()))
 
     def test_swap_2p53_plus_1_still_verifies_but_is_warned(self):
         recs = json.loads(json.dumps(self._chain()))

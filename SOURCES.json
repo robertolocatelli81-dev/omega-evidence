@@ -19,8 +19,15 @@
       "id": "d-sharif-agent-audit-trail",
       "kind": "ietf-draft",
       "ref": "draft-sharif-agent-audit-trail",
-      "pinned": "04 Active",
-      "why": "Agent Audit Trail interop (omega_evidence/interop/aat.py)"
+      "pinned": "12 Active",
+      "why": "Agent Audit Trail interop (omega_evidence/interop/aat.py: reads -04 ... -12, writes -12)"
+    },
+    {
+      "id": "aat-conformance",
+      "kind": "github-commit",
+      "ref": "razashariff/aat-conformance@main",
+      "pinned": "c8e3d94741148cc662d4c3e86088fe968b33e3f4",
+      "why": "the draft author's conformance corpus (tests/test_aat12_20261218.py, tools/aat_conformance.py; not vendored)"
     },
     {
       "id": "d-ietf-cose-dilithium",

@@ -440,7 +440,7 @@ def _chain(n_calls=2, close=True):
         log = agent.AgentEvidenceLog(os.path.join(d, "agent.jsonl"), runtime_id="rt-1")
         for k in range(n_calls):
             log.record("bot-7", "sess-a", "tool_call", f"https://api.example/{k}", "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
-        return next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=close).values()))
+        return next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=close, revision="04").values()))
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -469,7 +469,7 @@ class TestAatPinsAndDigits(unittest.TestCase):
         d = tempfile.mkdtemp(prefix="oe-banchi-aat-"); self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         log = agent.AgentEvidenceLog(os.path.join(d, "agent.jsonl"), runtime_id="rt-1")
         log.record("bot-7", "sess-a", "tool_call", "https://api.example/x", "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
-        recs = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", private_key_pem=priv, close=True).values()))
+        recs = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", private_key_pem=priv, close=True, revision="04").values()))
         r = aat.verify_chain(recs, pubkey_pem=pub, agent_kid=aat.p256_thumbprint(pub))
         self.assertIs(r["ok"], True, r["problems"])
 

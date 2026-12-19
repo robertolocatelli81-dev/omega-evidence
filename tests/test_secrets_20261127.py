@@ -216,7 +216,7 @@ class Keys(Base):
         priv, pub = p256_pem()
         log = agent.AgentEvidenceLog(os.path.join(self.d, "agent.jsonl"), runtime_id="rt-1")
         log.record("bot-7", "sess-a", "tool_call", "https://api.example/x", "rule-1", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
-        recs = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", private_key_pem=priv, close=True).values()))
+        recs = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", private_key_pem=priv, close=True, revision="04").values()))
         tomb = aat.tombstone(dict(recs[1]), "GDPR art. 17", recs[1]["timestamp"], key=priv)
         self.none("aat", json.dumps(recs), json.dumps(tomb), aat.verify_chain(recs, pubkey_pem=pub))
         for bad in (priv[:-40], priv.replace(b"PRIVATE", b"PUBLIC"), b"x" + priv):
@@ -236,7 +236,7 @@ class Urls(Base):
         rec = PR.build_evidence_record([p])
         log = agent.AgentEvidenceLog(os.path.join(tempfile.mkdtemp(dir=self.d), "agent.jsonl"))
         log.record("bot", "s", "tool_call", "r", "rule", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
-        chain = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True).values()))
+        chain = next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))
         return (("stamp", lambda u: TS.stamp("ab" * 32, u)),
                 ("stamp_pack", lambda u: P.stamp_pack(p, u, capture_ltv=True)),
                 ("build_evidence_record", lambda u: PR.build_evidence_record([p], tsa_url=u)),
@@ -363,7 +363,7 @@ class KeyWhereSomethingElseGoes(Base):
         log = agent.AgentEvidenceLog(os.path.join(self.d, "agent.jsonl"))
         log.record("bot", "s", "tool_call", "r", "rule", agent.Decision.ALLOW, agent.Outcome.EXECUTED)
         chain = self.file("c.jsonl", "\n".join(json.dumps(r) for r in next(iter(aat.from_omega(
-            list(log._ledger.entries()), "1.0", close=True).values()))) + "\n")
+            list(log._ledger.entries()), "1.0", close=True, revision="04").values()))) + "\n")
         for k in keys:
             for argv in (["verify", k], ["csv", k], ["verify", chain, "--key", "kid=" + k], ["verify", chain, "--pubkey", k],
                          ["verify", chain, "--epochs", k], ["verify", chain, "--tsa-ca", k, "--epochs", k]):

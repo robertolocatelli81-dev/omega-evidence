@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Roberto Locatelli
 """
-omega_evidence.interop.aat — Agent Audit Trail (IETF draft-sharif-agent-audit-trail-04) interop.
+omega_evidence.interop.aat — Agent Audit Trail (IETF draft-sharif-agent-audit-trail, revisions -04 ... -12) interop.
 
 Why (2026-09-14, brought to -04 on 2026-09-19): the field is converging on the REQUIREMENT (tamper-evident logs
 of what an AI agent did, EU AI Act Art. 12: high-risk systems, from 2 December 2027 for Annex III and 2 August 2028
@@ -12,11 +12,13 @@ the author is on the IETF datatracker — reading, writing and verifying the for
 This module EXPORTS an `AgentEvidenceLog` ledger as AAT chains and VERIFIES an AAT chain (ours or foreign)
 offline, fail-closed.
 
-Current revision (17/11/2026): -09 of 26 October 2026. This module implements -04; what -05…-09 change and how this
-verifier answers is in the README ("Agent Audit Trail interop"): new fields are hashed but not checked, a -07+ record
-without `principal` is not flagged, an `Ed25519` signature (-09) is refused.
+Current revision (18/12/2026): -12 of 11 December 2026, expires 14 June 2027, retitled "Agent Audit Trail: A
+Tamper-Evident Record Format for Autonomous AI Systems". A chain is judged by ONE revision, -04 ... -12, named in the
+verdict (`verify_chain(revision=)`, else the genesis `action_detail.draft_revision`, else inferred): the rule, what each
+revision adds and what is not checked are in the README ("Agent Audit Trail interop") and in `verify_chain`. The export
+writes the -12 form, or with revision="04" the form of 0.8.0-0.16.0, byte for byte.
 
-What -04 fixes and this module implements (transcribed from the draft, section numbers are the draft's):
+What -04 fixed and this module implements at every revision (transcribed from the draft, section numbers are the draft's):
   §3.1 mandatory fields incl. `record_phase` (pre_execution | post_execution | concurrent; mandatory since -01);
   §3.2 optional fields: `signature` + `sig_alg` (ES256 default, ML-DSA-65) + `signer_kid` (RFC 7638 JWK
        thumbprint — for ML-DSA-65 the AKP thumbprint of RFC 9964 §6, formerly draft-ietf-cose-dilithium-11, over {alg, kty, pub}),
@@ -53,7 +55,7 @@ Declared choices where the draft is silent or ambiguous (each is also reported t
   * Merkle trees: the draft's "promote the odd last node" wording is applied as RFC 6962's MTH (split at the
     largest power of two below n); the two coincide (tested against cryptovalid's RFC 6962 implementation).
   * A hybrid record whose `signature_classical` fails is a problem (the record claims hybrid, the claim is
-    false), although the draft only says a verifier MAY check it.
+    false), although the draft only says a verifier MAY check it; with strict=False it is a warning.
   * Records of -00 (no `record_phase`) are refused with an explicit reason: re-export them.
 
 Honest scope: JCS (RFC 8785) is implemented for objects, arrays, strings, booleans, null and NUMBERS serialised
@@ -83,18 +85,31 @@ from ..ledger import loads_bounded, read_input
 from ..canonical import _SAFE_INT          # ±(2^53-1): ONE integer bound for the whole package (0.10.0, PREREG 2)
 
 
-AAT_DRAFT = "draft-sharif-agent-audit-trail-04 (2026-09-15, expires 2027-03-19; individual Internet-Draft)"
+AAT_DRAFT = "draft-sharif-agent-audit-trail-12 (2026-12-11, expires 2027-06-14; individual Internet-Draft)"
+# The revisions this verifier judges — a CLOSED list (README, "Agent Audit Trail interop"): a chain is judged by ONE of
+# them, named in the verdict; a declared revision outside the list is refused, never guessed.
+AAT_REVISIONS = ("04", "05", "06", "07", "08", "09", "10", "11", "12")
+AAT_REVISION = AAT_REVISIONS[-1]
+EXPORT_REVISIONS = ("04", AAT_REVISION)             # what from_omega writes: the form of 0.8.0-0.16.0, and the current one
+DRAFT_PREFIX = "draft-sharif-agent-audit-trail-"
 ACTION_TYPES = ("tool_call", "tool_response", "decision", "delegation", "escalation", "error", "lifecycle")
 OUTCOMES = ("success", "failure", "timeout", "denied", "escalated")
 TRUST_LEVELS = ("L0", "L1", "L2", "L3", "L4")
 RECORD_PHASES = ("pre_execution", "post_execution", "concurrent")
-SIG_ALGS = ("ES256", "ML-DSA-65")
+SIG_ALGS = ("ES256", "ML-DSA-65", "Ed25519")
+PRINCIPAL_TYPES = ("human", "organization", "service", "agent")              # §3.1 (-07)
+ATTESTATION_FORMATS = ("ear", "ar4si")                                       # §3.2 platform_attestation (-08)
+ATTESTATION_STATUS = ("affirming", "warning", "contraindicated", "none")
+# the revision that introduced a field / a vocabulary entry: under an older revision it is an unknown name
+FIELD_SINCE = {"sequence_number": 5, "prior_generation_tail": 5, "principal": 7, "platform_attestation": 8}
+EVENT_SINCE = {"heartbeat": 5, "completeness_statement": 11}
+SIG_ALG_SINCE = {"Ed25519": 9}
 MANDATORY = ("record_id", "timestamp", "agent_id", "agent_version", "session_id", "action_type",
              "action_detail", "outcome", "trust_level", "parent_record_id", "prev_hash", "record_phase")
 DENY_REASONS = ("INSUFFICIENT_TRUST_LEVEL", "CAPABILITY_NOT_GRANTED", "REPLAY_DETECTED", "NONCE_REUSED",
                 "TIMESTAMP_STALE", "AGENT_REVOKED", "SANCTIONS_HIT", "SEQUENCE_VIOLATION", "ACTION_UNKNOWN")
 LIFECYCLE_EVENTS = ("session_start", "session_end", "pause", "resume", "configuration_change", "key_rotation",
-                    "trust_level_change", "record_deleted")
+                    "trust_level_change", "record_deleted", "heartbeat", "completeness_statement")
 ERROR_CATEGORIES = ("transport", "authentication", "authorization", "validation", "timeout", "internal", "external")
 ESCALATION_URGENCY = ("low", "medium", "high", "critical")
 REPRODUCIBILITY_CLASSES = ("reproducible", "reconstructable")
@@ -112,6 +127,15 @@ DETAIL_REQUIRED: Dict[str, Tuple[Tuple[str, type], ...]] = {
 PRE_EXECUTION_REQUIRED = (("decision", "denied"), ("decision", "escalated"), ("delegation", "denied"))
 CLOSURE_DIGESTS = ("model_weights_digest", "tokenizer_digest", "chat_template_digest", "engine_build_digest")
 SIGNATURE_VALUE_FIELDS = ("signature", "signature_classical")
+S13_FIELDS = CLOSURE_DIGESTS + ("inference_config", "environment", "reproducibility_class", "output_digest", "environment_attestation",
+                                "margin_reproducible", "decision_margin", "margin_epsilon")
+# every top-level member the draft (-12 §3.1, §3.2, §9.3, §13.3) defines: anything else is reported, never silent
+TOP_LEVEL_FIELDS = frozenset(MANDATORY + S13_FIELDS + (
+    "principal", "human_override", "risk_score", "model_id", "input_hash", "output_hash", "latency_ms", "cost_estimate",
+    "sanctions_check", "jurisdiction", "signature", "deny_reasons", "nonce", "external_timestamp", "content_fingerprint",
+    "sequence_number", "prior_generation_tail", "recording_component", "sig_alg", "signer_kid", "signature_classical",
+    "signer_kid_classical", "trust_assignment", "batch", "platform_attestation", "tombstone_hash"))
+HEARTBEAT_TOLERANCE = 2.0     # §6.3 step 9b says "materially exceeds" and gives no number; 2x is the author's corpus (SPEC-NOTES N9)
 RECORD_SHOULD_BYTES = 64 * 1024
 RECORD_MAX_BYTES = 256 * 1024
 _SESSION_HASH_NOTE = "hex(SHA-256(prev_hash(1) || ... || prev_hash(N))) over the raw 32-byte digests, N = the close record"
@@ -328,6 +352,13 @@ _RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-
 _URI = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:[^\s]+\Z")      # RFC 3986: no whitespace
 _HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
 _NONCE = re.compile(r"^[0-9a-f]{32,}\Z")
+# §3.2 platform_attestation.result: "a signed JWT or CWT, encoded as Base64url". Read as: one base64url string (a CWT, or
+# a JWT encoded again), or a JWT in its compact form, three base64url parts joined by "." — what the author's corpus writes
+_ATT_RESULT = re.compile(r"^[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]*\.[A-Za-z0-9_\-]+)?\Z")
+# Semantic Versioning 2.0.0 (semver.org, the regular expression it suggests; ASCII digits only)
+_SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+                     r"(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
+                     r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?\Z")
 _SHA256_PREFIXED = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 _B64U = re.compile(r"^[A-Za-z0-9_\-]+\Z")
 _ISO2 = re.compile(r"^[A-Z]{2}\Z")
@@ -428,8 +459,18 @@ def _detail_for(e: Dict[str, Any], aat_type: str, omega_action: str) -> Dict[str
 def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: str = "L0",
                session_ids: Optional[Dict[str, str]] = None, private_key_pem: Optional[bytes] = None,
                pq_signer: Any = None, recording_component: Optional[str] = None,
-               close: bool = False) -> Dict[str, List[Dict[str, Any]]]:
-    """Map omega `agent_governance_action` entries to AAT (-04) chains, ONE chain per session (§8), each opened by a
+               close: bool = False, principal: Optional[Dict[str, Any]] = None,
+               revision: str = AAT_REVISION) -> Dict[str, List[Dict[str, Any]]]:
+    """Map omega `agent_governance_action` entries to AAT chains, ONE chain per session (§8), in the form of `revision`:
+    "12" (the default: the current draft) or "04" (byte for byte what 0.8.0-0.16.0 wrote; nothing else is written).
+    The -12 form needs `principal` = {"principal_type", "principal_id", "authority_ref"} (§3.1, mandatory since -07):
+    an omega record does not say on whose authority the agent acted, so the CALLER declares it, as it declares
+    `trust_level`, and every record of the export carries it — never invented, the export is refused without it. It
+    also needs a Semantic Version as `agent_version`, and at L2 and above a non-null `authority_ref` and a
+    `recording_component` (§3.1 and §5.2, MUST since -10). The -12 form declares itself: the genesis action_detail
+    carries `draft_revision` (the draft has no revision marker; verify_chain reads this one), and every record carries
+    `sequence_number` (§3.2, OPTIONAL in the draft: a missing interior record is then a gap in the numbers too).
+    Each chain is opened by a
     synthesised genesis record (§8.1: lifecycle/session_start, record_phase concurrent, recording_mode declared) and,
     with `close=True`, closed by a synthesised session_end record carrying `session_hash` (§8.3).
     `trust_level` is DECLARED by the caller. `recording_component` (a URI) declares INDEPENDENT recording (§5.2):
@@ -447,6 +488,21 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
         raise ValueError("recording_component must be a URI (scheme:...)")
     if recording_component is not None and private_key_pem is None and pq_signer is None:
         raise ValueError("independent recording MUST be signed by the recorder (§5.2): pass private_key_pem and/or pq_signer")
+    if revision not in EXPORT_REVISIONS:
+        raise ValueError(f"revision must be one of {EXPORT_REVISIONS}: the export writes the current form or the one of 0.16.0, no other")
+    current = revision == AAT_REVISION
+    if not current and principal is not None:
+        raise ValueError("principal is a field of -07 and later: it is not written in the -04 form")
+    if current:
+        probs: List[Dict[str, Any]] = []
+        _check_principal(0, {"principal": principal, "trust_level": trust_level} if principal is not None else {}, int(revision), probs, probs)
+        if probs:
+            raise ValueError(f"the -{revision} form needs a principal (§3.1): " + probs[0]["why"]
+                             + " — pass principal={principal_type, principal_id, authority_ref}, or revision=\"04\" for the form of 0.16.0")
+        if not _SEMVER.match(agent_version):
+            raise ValueError("agent_version must be a Semantic Version (§3.1; semver.org 2.0.0)")
+        if trust_level in ("L2", "L3", "L4") and recording_component is None:
+            raise ValueError("at trust level L2 and above the records MUST be written by an independent component (§5.2, since -10): pass recording_component and its key")
     chains: Dict[str, List[Dict[str, Any]]] = {}
     prevs: Dict[str, Dict[str, Any]] = {}
     seeds_seen: set = set()
@@ -519,6 +575,8 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
         }
         if recording_component is not None:
             rec["recording_component"] = recording_component
+        if principal is not None:
+            rec["principal"] = dict(principal)
         if sid not in chains:
             gd = {"event": "session_start", "new_state": "active",
                   "recording_mode": "independent" if recording_component is not None else "self",
@@ -532,6 +590,10 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
                    "record_phase": "concurrent", "parent_record_id": None, "prev_hash": None}
             if recording_component is not None:
                 gen["recording_component"] = recording_component
+            if current:
+                gd["draft_revision"] = DRAFT_PREFIX + revision
+                gen["principal"] = dict(principal or {})
+                gen["sequence_number"] = 0
             gen = _sign(gen)
             chains[sid] = [gen]
             prevs[sid] = gen
@@ -545,6 +607,8 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
                                      "original_action": {"omega_action": oa, "resource": e.get("resource")}}
         if _parse_ts(rec["timestamp"]) < _parse_ts(prev["timestamp"]):
             raise ValueError("omega entries are not in time order within the session: the export never reorders evidence")
+        if current:
+            rec["sequence_number"] = len(chains[sid])
         rec = _sign(rec)      # BEFORE the next prev_hash: the hash covers all fields
         if len(jcs(rec)) > RECORD_MAX_BYTES:
             raise ValueError("exported record exceeds 256 KB (§3.3 MUST): the resource/reason fields are too large")
@@ -562,7 +626,7 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
     if pq_signer is not None:
         self_keys[mldsa65_thumbprint(_pq_pub_raw(pq_signer))] = _pq_pub_raw(pq_signer)
     for sid, chain in chains.items():
-        v = verify_chain(chain, keys=self_keys or None)
+        v = verify_chain(chain, keys=self_keys or None, revision=revision)
         if not v["ok"]:
             raise ValueError(f"export self-check failed for session {sid}: {v['problems'][:3]}")
     return chains
@@ -598,8 +662,7 @@ def close_record(chain: List[Dict[str, Any]], synthesised: bool = False, timesta
            "session_id": last["session_id"], "action_type": "lifecycle", "action_detail": detail,
            "outcome": "success", "trust_level": last["trust_level"], "record_phase": "post_execution",
            "parent_record_id": last["record_id"], "prev_hash": record_hash(last, strict=False)}
-    if "recording_component" in last:
-        rec["recording_component"] = last["recording_component"]
+    _carry(last, rec)
     return rec
 
 
@@ -614,7 +677,8 @@ def tombstone(rec: Dict[str, Any], deletion_reason: str, deleted_at: str, key: A
     authority's `key` (ES256 PEM or ML-DSA-65 signer; with `classical_private_key_pem` too → hybrid). An unsigned
     tombstone is accepted only in an unsigned chain, and the verifier says so."""
     out = {k: rec[k] for k in ("record_id", "timestamp", "agent_id", "agent_version", "session_id",
-                               "parent_record_id", "prev_hash", "trust_level", "record_phase") if k in rec}
+                               "parent_record_id", "prev_hash", "trust_level", "record_phase",
+                               "principal", "sequence_number") if k in rec}      # -07 / -05: a tombstone is still a valid record of its session
     for k in ("content_fingerprint", "recording_component"):
         if k in rec:
             out[k] = rec[k]
@@ -810,7 +874,8 @@ def verify_epochs(records: List[Dict[str, Any]], anchors: List[Dict[str, Any]],
 
 
 # ── verification (offline, fail-closed) ──────────────────────────────────────────────────────
-def _check_detail(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], warnings: List[Dict[str, Any]]) -> None:
+def _check_detail(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], warnings: List[Dict[str, Any]],
+                  rev: int = int(AAT_REVISION)) -> None:
     at = r.get("action_type")
     d = r.get("action_detail")
     if not isinstance(d, dict):
@@ -830,8 +895,9 @@ def _check_detail(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], war
             problems.append({"i": i, "why": f"action_detail.{name} must be a non-empty string (§7)"})
     if at == "error" and d.get("error_category") not in ERROR_CATEGORIES and isinstance(d.get("error_category"), str):
         problems.append({"i": i, "why": f"error_category not in vocabulary: {d.get('error_category')!r} (§7.6)"})
-    if at == "lifecycle" and isinstance(d.get("event"), str) and d["event"] not in LIFECYCLE_EVENTS:
-        problems.append({"i": i, "why": f"lifecycle event not in vocabulary: {d['event']!r} (§7.7/§9.3)"})
+    if at == "lifecycle" and isinstance(d.get("event"), str) and (d["event"] not in LIFECYCLE_EVENTS or EVENT_SINCE.get(d["event"], 0) > rev):
+        problems.append({"i": i, "why": f"lifecycle event not in vocabulary: {d['event']!r} (§7.7/§9.3)"
+                         + (f" — defined since -{EVENT_SINCE[d['event']]:02d}, this chain is judged by -{rev:02d}" if d["event"] in EVENT_SINCE else "")})
     if at == "escalation" and "urgency" in d and d["urgency"] not in ESCALATION_URGENCY:
         problems.append({"i": i, "why": "escalation urgency not in vocabulary (§7.5)"})
     if at == "delegation" and isinstance(d.get("delegate_trust_level"), str) and d["delegate_trust_level"] not in TRUST_LEVELS:
@@ -843,8 +909,7 @@ def _check_detail(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], war
                                   and 0.0 <= d["confidence"] <= 1.0):
         problems.append({"i": i, "why": "decision confidence is not a number in [0,1] (§7.3)"})
     # §13: a decision marked reproducible needs a CLOSED attestation; fields at top level or in action_detail
-    s13 = CLOSURE_DIGESTS + ("inference_config", "environment", "reproducibility_class", "output_digest", "environment_attestation",
-                             "margin_reproducible", "decision_margin", "margin_epsilon")
+    s13 = S13_FIELDS
     if at != "decision":
         top = [k for k in s13 if k in r]
         if top:
@@ -893,7 +958,8 @@ def _check_detail(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], war
             problems.append({"i": i, "why": "margin_reproducible contradicts decision_margin > 2·margin_epsilon (§13.8)"})
 
 
-def _check_optional(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], warnings: List[Dict[str, Any]]) -> None:
+def _check_optional(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], warnings: List[Dict[str, Any]],
+                    rev: int = int(AAT_REVISION)) -> None:
     if "recording_component" in r and not _URI.match(str(r["recording_component"])):
         problems.append({"i": i, "why": "recording_component is not a URI (§3.2)"})
     if "nonce" in r and not (isinstance(r["nonce"], str) and _NONCE.match(r["nonce"])):
@@ -946,8 +1012,9 @@ def _check_optional(i: int, r: Dict[str, Any], problems: List[Dict[str, Any]], w
         elif "inclusion_proof" in b and not (isinstance(b["inclusion_proof"], list) and all(
                 isinstance(st, dict) and _hex64(st.get("hash")) and st.get("side") in ("left", "right") for st in b["inclusion_proof"])):
             problems.append({"i": i, "why": "inclusion_proof must be an array of {hash: 64 lowercase hex, side: left|right} (§3.2)"})
-    if "sig_alg" in r and r["sig_alg"] not in SIG_ALGS:
-        problems.append({"i": i, "why": f"sig_alg not in the registry {SIG_ALGS} (§15.3)"})
+    algs = tuple(a for a in SIG_ALGS if SIG_ALG_SINCE.get(a, 0) <= rev)
+    if "sig_alg" in r and (not isinstance(r["sig_alg"], str) or r["sig_alg"] not in algs):
+        problems.append({"i": i, "why": f"sig_alg not in the registry {algs} (§15.3)"})
     for k in ("signer_kid", "signer_kid_classical"):
         if k in r and not (isinstance(r[k], str) and _B64U.match(r[k]) and len(r[k]) == 43):
             problems.append({"i": i, "why": f"{k} is not a base64url SHA-256 thumbprint without padding (RFC 7638)"})
@@ -967,12 +1034,23 @@ def _beyond_safe_int(obj: Any) -> List[str]:
     code-point key order, array elements (a list or a tuple: jcs() writes both as arrays) in index order. Iterative:
     callers run it only on a value jcs() accepted, so the depth is bounded by JCS_MAX_DEPTH and every object key is a
     string."""
+    return _numbers_where(obj, lambda x: isinstance(x, int) and abs(x) > _SAFE_INT)     # bool included: |True| = 1 is never outside
+
+
+def _off_profile_float(x: Any) -> bool:
+    """A double outside the JCS numeric profile of -12 §6.1 (integers within +/-(2^53-1)): not an integer, negative
+    zero, or beyond the bound. RFC 8785 gives each of them ONE serialisation; the draft asks that they be reported."""
+    return isinstance(x, float) and (x != int(x) or abs(x) > _SAFE_INT or (x == 0 and str(x)[0] == "-"))
+
+
+def _numbers_where(obj: Any, pred: Callable[[Any], bool]) -> List[str]:
+    """JSON Pointers of every number of `obj` for which `pred` holds (see _beyond_safe_int for order and bounds)."""
     out: List[str] = []
     stack = [("", obj)]
     while stack:
         path, x = stack.pop()
-        if isinstance(x, int):                       # bool included: |True| = 1 is never outside
-            if abs(x) > _SAFE_INT:
+        if isinstance(x, (int, float)):
+            if pred(x):
                 out.append(path)
         elif isinstance(x, dict):
             for k in sorted(x, reverse=True):
@@ -1008,12 +1086,323 @@ def _refuse_beyond_safe_int(rec: Dict[str, Any], what: str) -> None:
                          "(RFC 7493 §2.2): carry them as strings")
 
 
+def _resolve_revision(records: List[Any], revision: Optional[str], problems: List[Dict[str, Any]],
+                      warnings: List[Dict[str, Any]]) -> Tuple[int, str]:
+    """The ONE revision a chain is judged by, and why: the caller's `revision`; else the one the genesis declares in
+    action_detail.draft_revision (what this module's export writes since the -12 form: the draft has no revision
+    marker — the author's SPEC-NOTES N8 propose a top-level `aat_rev`, not in the draft as of -12); else INFERRED by
+    the draft's own mixed-revision rule (§3.1): no record carries `principal` -> -06, the last revision without it;
+    otherwise the current one. A revision outside AAT_REVISIONS is a problem (closed list), never a guess."""
+    g = records[0] if records and isinstance(records[0], dict) else {}
+    gd = g.get("action_detail") if isinstance(g.get("action_detail"), dict) else {}
+    declared = gd.get("draft_revision", gd)      # gd itself: no such member (a null one is a declaration, and a bad one)
+    dec = None
+    if declared is not gd:
+        if isinstance(declared, str) and declared.startswith(DRAFT_PREFIX) and declared[len(DRAFT_PREFIX):] in AAT_REVISIONS:
+            dec = declared[len(DRAFT_PREFIX):]
+        else:
+            problems.append({"i": 0, "why": f"genesis declares draft_revision {str(declared)[:80]!r}: not a revision this verifier "
+                                            f"judges ({DRAFT_PREFIX}{AAT_REVISIONS[0]} ... -{AAT_REVISION}) — refused, not guessed"})
+    if revision is not None:
+        if not isinstance(revision, str) or revision not in AAT_REVISIONS:
+            problems.append({"i": -1, "why": f"revision {str(revision)[:20]!r} is not one of {AAT_REVISIONS}"})
+            return int(AAT_REVISION), f"{AAT_REVISION} (the revision asked for is unknown: the current one)"
+        if dec is not None and dec != revision:
+            warnings.append({"i": 0, "why": f"the genesis declares -{dec}; judged by -{revision}, as the caller asked"})
+        return int(revision), f"{revision} (given by the caller)"
+    if dec is not None:
+        if dec != AAT_REVISION:
+            warnings.append({"i": 0, "why": f"judged by -{dec}, the revision the genesis declares — what -{AAT_REVISION} requires "
+                                            f"beyond it is NOT checked; pass revision=\"{AAT_REVISION}\" to judge by the current draft"})
+        return int(dec), f"{dec} (declared in the genesis record)"
+    if declared is not gd:
+        return int(AAT_REVISION), f"{AAT_REVISION} (the declared one is unknown: the current one)"
+    if any(isinstance(r, dict) and "principal" in r for r in records):
+        return int(AAT_REVISION), f"{AAT_REVISION} (inferred: a record carries principal, mandatory since -07; the current revision)"
+    warnings.append({"i": -1, "why": "no record carries principal (mandatory since -07): read as an archive of -06 or earlier, "
+                                     "principal not recorded (§3.1) — what -07 ... -" + AAT_REVISION + " require is NOT checked; pass "
+                                     f"revision=\"{AAT_REVISION}\" to judge by the current draft"})
+    return 6, "06 (inferred: no record carries principal, mandatory since -07)"
+
+
+def _check_principal(i: int, r: Dict[str, Any], rev: int, problems: List[Dict[str, Any]], warnings: List[Dict[str, Any]]) -> None:
+    """§3.1 (-07): who the agent acted for; -10: at L2 and above authority_ref MUST NOT be null."""
+    if "principal" not in r:
+        if rev >= FIELD_SINCE["principal"]:
+            problems.append({"i": i, "why": "missing mandatory field principal (§3.1, mandatory since -07)"})
+        return
+    pr = r["principal"]
+    if not isinstance(pr, dict):
+        problems.append({"i": i, "why": "principal is not an object (§3.1)"})
+        return
+    if not isinstance(pr.get("principal_type"), str) or pr["principal_type"] not in PRINCIPAL_TYPES:
+        problems.append({"i": i, "why": f"principal.principal_type not in {PRINCIPAL_TYPES} (§3.1)"})
+    if not (isinstance(pr.get("principal_id"), str) and _URI.match(pr["principal_id"])):
+        problems.append({"i": i, "why": "principal.principal_id is not a URI (§3.1)"})
+    ar = pr.get("authority_ref")
+    if "authority_ref" not in pr or not (ar is None or (isinstance(ar, str) and ar)):
+        problems.append({"i": i, "why": "principal.authority_ref must be present: a non-empty string, or null (§3.1)"})
+    elif ar is None and rev >= 10 and r.get("trust_level") in ("L2", "L3", "L4"):
+        problems.append({"i": i, "why": "principal.authority_ref is null at trust level L2 or above: non-conforming at its stated "
+                                        "trust level (§3.1 MUST since -10: an agent cannot attest to its own authority)"})
+    extra = sorted(str(k) for k in pr if k not in ("principal_type", "principal_id", "authority_ref"))
+    if extra:
+        warnings.append({"i": i, "why": f"principal carries members the draft does not define ({', '.join(extra[:5])[:200]}): hashed and chained, not checked"})
+
+
+def _check_platform_attestation(i: int, r: Dict[str, Any], prev: Optional[Dict[str, Any]], problems: List[Dict[str, Any]],
+                                warnings: List[Dict[str, Any]]) -> None:
+    """§3.2 / §5.4 / §14.6 (-08): the shape of the object and its BINDING — bound_value MUST equal the chain head the
+    attestation accompanies: the record_hash of the record before it. On a record that carries a batch the draft asks
+    for the epoch merkle_root, which cannot be checked (below): that is a problem. An unbound attestation is rejected (MUST). The attestation RESULT itself (a signed JWT/CWT of a RATS
+    Verifier) is recorded, NOT verified here: neither its signature nor its appraisal tier."""
+    pa = r["platform_attestation"]
+    if not (isinstance(pa, dict) and isinstance(pa.get("format"), str) and pa["format"] in ATTESTATION_FORMATS
+            and isinstance(pa.get("result"), str) and _ATT_RESULT.match(pa["result"]) and _hex64(pa.get("bound_value"))
+            and ("status" not in pa or (isinstance(pa["status"], str) and pa["status"] in ATTESTATION_STATUS))
+            and ("attested_at" not in pa or _is_ts(pa["attested_at"]))):
+        problems.append({"i": i, "why": f"platform_attestation needs format {ATTESTATION_FORMATS}, result (base64url, or a JWT in compact form), bound_value "
+                                        f"(64 lowercase hex); status {ATTESTATION_STATUS} and attested_at (RFC 3339) if present (§3.2)"})
+        return
+    extra = sorted(str(k) for k in pa if k not in ("format", "result", "bound_value", "status", "attested_at"))
+    if extra:
+        warnings.append({"i": i, "why": f"platform_attestation carries members the draft does not define ({', '.join(extra[:5])[:200]}): hashed and chained, not checked"})
+    if "batch" in r:
+        # 19/12/2026: bound_value was compared with batch.merkle_root. A batch object is neither hashed nor signed (§6.1):
+        # anyone can attach one naming any root, and a replayed attestation passed as "bound" next to a batch that named
+        # its bound_value (check_batches said the records did not rebuild that root: a warning). The root of an epoch
+        # that holds this record depends on bound_value itself (the author's SPEC-NOTES N1), so no record can carry it
+        problems.append({"i": i, "why": "platform_attestation on a record that carries a batch: the binding to the epoch merkle_root is NOT "
+                                        "verifiable — a batch object is neither hashed nor signed, so the root it names is nobody's word, and "
+                                        "the root of an epoch that holds this record would depend on bound_value itself (§3.2, §5.4 MUST "
+                                        "reject an unbound attestation, §14.6): refused, not guessed"})
+        return
+    if prev is not None:
+        try:
+            head, what = record_hash(prev, strict=False), "the record_hash of the record before it"
+        except (ValueError, TypeError, RecursionError):
+            head, what = None, "the record before it, which is not canonicalizable"
+    else:
+        # the draft's own gap (the author's SPEC-NOTES N1): §5.4 wants the attestation on the genesis, which has no
+        # record before it, and no rule says what bound_value is then
+        warnings.append({"i": i, "why": "platform_attestation on a genesis record without a batch: the draft defines no chain head "
+                                        "for it to be bound to (§3.2/§5.4) — the attestation is NOT bound to this trail"})
+        return
+    if pa["bound_value"] != head:
+        problems.append({"i": i, "why": f"platform_attestation.bound_value is not {what}: an unbound attestation proves only that "
+                                        "some platform was genuine, not that this trail was produced on it (§5.4 MUST reject, §14.6)"})
+    else:
+        warnings.append({"i": i, "why": "platform_attestation bound to the chain head; its result is recorded, NOT verified here "
+                                        "(the signature and the appraisal tier of the RATS Verifier are not checked)"})
+
+
+def _is_ts(v: Any) -> bool:
+    """An RFC 3339 timestamp that is also a date that exists (the expression alone lets 2026-13-45T99:99:99Z through)."""
+    try:
+        return isinstance(v, str) and bool(_RFC3339.match(v)) and _parse_ts(v) is not None
+    except ValueError:
+        return False
+
+
+def _scope_of(d: Dict[str, Any]) -> Optional[str]:
+    """None when action_detail `d` is a well-formed §8.5 completeness statement, else what is wrong with it. CLOSED: a
+    scope member the draft does not define would change what the statement claims, so it is refused, not ignored."""
+    sc = d.get("scope")
+    if not isinstance(sc, dict) or not sc:
+        return "scope must be an object with one or more of agent_ids, session_ids, from, to"
+    for k in sc:
+        if k not in ("agent_ids", "session_ids", "from", "to"):
+            return f"scope member {str(k)[:40]!r} is not one the draft defines"
+    for k in ("agent_ids", "session_ids"):
+        if k in sc and not (isinstance(sc[k], list) and sc[k] and all(isinstance(x, str) and x for x in sc[k])):
+            return f"scope.{k} must be a non-empty array of strings"
+    for k in ("from", "to"):
+        if k in sc:
+            try:
+                if not (isinstance(sc[k], str) and _RFC3339.match(sc[k])):
+                    raise ValueError
+                _parse_ts(sc[k])
+            except ValueError:
+                return f"scope.{k} is not an RFC 3339 timestamp"
+    try:
+        if not (isinstance(d.get("as_of"), str) and _RFC3339.match(d["as_of"])):
+            raise ValueError
+        _parse_ts(d["as_of"])
+    except ValueError:
+        return "as_of is not an RFC 3339 timestamp"
+    rc = d.get("record_count")
+    if isinstance(rc, bool) or not isinstance(rc, int) or rc < 0:
+        return "record_count must be a non-negative integer"
+    if not _hex64(d.get("set_digest")):
+        return "set_digest is not a 64-character lowercase hex string"
+    if d.get("set_digest_alg", "sha-256-merkle") != "sha-256-merkle":
+        return "set_digest_alg is not sha-256-merkle, the only one the draft defines"
+    return None
+
+
+def completeness_set(statement: Dict[str, Any], records: List[Dict[str, Any]]) -> Tuple[int, str]:
+    """(record_count, set_digest) of §8.5 over `records` for the scope and as_of of `statement`: the records inside the
+    scope whose timestamp is at or before as_of, the statement itself excluded (its own leaf would contain the digest),
+    ordered by (timestamp, prev_hash), Merkle root with the §6.4 leaf and node rules. DECLARED where the draft is
+    silent: timestamps are compared as instants, a null prev_hash sorts first, records equal in both (two genesis
+    records of the same instant) are ordered by their leaf hash so that the digest does not depend on the order the
+    records are given in, and the root of an empty set is SHA-256 of the empty string (RFC 6962 §2.1). Raises ValueError on a statement that is not well formed."""
+    d = statement.get("action_detail") if isinstance(statement, dict) and isinstance(statement.get("action_detail"), dict) else {}
+    why = _scope_of(d)
+    if why:
+        raise ValueError(why)
+    sc, as_of = d["scope"], _parse_ts(d["as_of"])
+    lo = _parse_ts(sc["from"]) if "from" in sc else None
+    hi = _parse_ts(sc["to"]) if "to" in sc else None
+    inside = []
+    for r in records:
+        if not isinstance(r, dict) or r is statement or (r.get("record_id") == statement.get("record_id") and r.get("record_id") is not None):
+            continue
+        if "agent_ids" in sc and r.get("agent_id") not in sc["agent_ids"]:
+            continue
+        if "session_ids" in sc and r.get("session_id") not in sc["session_ids"]:
+            continue
+        t = _parse_ts(str(r.get("timestamp", "")))
+        if t > as_of or (lo is not None and t < lo) or (hi is not None and t > hi):
+            continue
+        inside.append((t, r.get("prev_hash") if isinstance(r.get("prev_hash"), str) else "", r))
+    inside = [(t, ph, leaf_hash(r, strict=False)) for t, ph, r in inside]
+    inside.sort()          # (timestamp, prev_hash), then the leaf itself: two genesis records of one instant have no order in the draft
+    leaves = [x[2] for x in inside]
+    return len(leaves), (merkle_root(leaves).hex() if leaves else hashlib.sha256(b"").hexdigest())
+
+
+def completeness_statement(chain: List[Dict[str, Any]], as_of: Optional[str] = None, scope: Optional[Dict[str, Any]] = None,
+                           records: Optional[List[Dict[str, Any]]] = None, timestamp: Optional[str] = None) -> Dict[str, Any]:
+    """§8.5 (-11): the next record of `chain` — unsigned; sign it before appending if the chain is signed — claiming that
+    the log holds every record it produced for `scope` (default: this session) as of `as_of` (default: the last record's
+    time). The count and the digest are computed over `records` (default: `chain`), by completeness_set. It is a CLAIM
+    of whoever signs it (§14.7): this function computes what the records given to it say, it cannot know what was withheld."""
+    if not chain or not all(isinstance(r, dict) and isinstance(r.get("timestamp"), str) and "record_id" in r for r in chain):
+        raise ValueError("cannot state completeness: empty chain or entries that are not records")
+    last = chain[-1]
+    ts = _rfc3339(timestamp) if timestamp else last["timestamp"]
+    detail: Dict[str, Any] = {"event": "completeness_statement", "scope": scope if scope is not None else {"session_ids": [last["session_id"]]},
+                              "as_of": _rfc3339(as_of) if as_of else last["timestamp"], "record_count": 0, "set_digest": "0" * 64}
+    if _parse_ts(ts) < _parse_ts(last["timestamp"]) or _parse_ts(detail["as_of"]) > _parse_ts(ts):
+        raise ValueError("a completeness statement is not backdated and does not claim an instant after its own timestamp (§3.3, §8.5)")
+    rec = {"record_id": _uuid4_from(f"omega-completeness:{last['session_id']}:{record_hash(last, strict=False)}"),
+           "timestamp": ts, "agent_id": last["agent_id"], "agent_version": last["agent_version"],
+           "session_id": last["session_id"], "action_type": "lifecycle", "action_detail": detail,
+           "outcome": "success", "trust_level": last["trust_level"], "record_phase": "post_execution",
+           "parent_record_id": last["record_id"], "prev_hash": record_hash(last, strict=False)}
+    _carry(last, rec)
+    detail["record_count"], detail["set_digest"] = completeness_set(rec, records if records is not None else chain)
+    return rec
+
+
+def _is_tombstone(r: Any) -> bool:
+    return (isinstance(r, dict) and r.get("action_type") == "lifecycle" and isinstance(r.get("action_detail"), dict)
+            and r["action_detail"].get("event") == "record_deleted")
+
+
+def _carry(last: Dict[str, Any], rec: Dict[str, Any]) -> None:
+    """What a record synthesised after `last` inherits from it: the recorder, the principal (-07) and the next
+    sequence_number (-05) when the session uses them."""
+    for k in ("recording_component", "principal"):
+        if k in last:
+            rec[k] = last[k]
+    sn = last.get("sequence_number")
+    if isinstance(sn, int) and not isinstance(sn, bool):
+        rec["sequence_number"] = sn + 1
+
+
+def check_batches(records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """§6.3 step 8 WITHOUT an anchor: {"state": "absent" | "pass" | "fail", "problems": [...]}. "pass" means every
+    epoch named by a `batch` object is WHOLE in `records` (leaf_index 0 ... n-1, each once), all its records give one
+    merkle_root, the RFC 6962 tree rebuilt from them in index order has that root, and every inclusion proof present
+    leads from its record's leaf to that root at that index. Anything else is "fail" — an epoch only part of which is
+    here included: without the leaf_count of an anchor (verify_epochs) a missing leaf and an inconsistent batch look
+    the same. A pass proves no more than consistency: the root is the chain's own word until an anchor fixes it."""
+    epochs: Dict[str, Dict[int, int]] = {}
+    roots: Dict[str, str] = {}
+    probs: List[Dict[str, Any]] = []
+    n_batches = 0
+    for i, r in enumerate(records):
+        b = r.get("batch") if isinstance(r, dict) else None
+        if b is None:
+            continue
+        n_batches += 1
+        if not (isinstance(b, dict) and isinstance(b.get("epoch_id"), str) and _hex64(b.get("merkle_root"))
+                and isinstance(b.get("leaf_index"), int) and not isinstance(b.get("leaf_index"), bool) and b["leaf_index"] >= 0):
+            probs.append({"i": i, "why": "batch malformed (epoch_id, merkle_root, leaf_index)"})
+            continue
+        if roots.setdefault(b["epoch_id"], b["merkle_root"]) != b["merkle_root"]:
+            probs.append({"i": i, "why": "two merkle_root values for one epoch_id"})
+        if epochs.setdefault(b["epoch_id"], {}).setdefault(b["leaf_index"], i) != i:
+            probs.append({"i": i, "why": f"leaf_index {b['leaf_index']} twice in one epoch"})
+    for eid, by_index in epochs.items():
+        n = len(by_index)
+        first = min(by_index.values())
+        if sorted(by_index) != list(range(n)):
+            probs.append({"i": first, "why": f"epoch not whole in these records (leaf_index values are not 0 ... {n - 1}): not checkable without an anchor"})
+            continue
+        try:
+            leaves = [leaf_hash(records[by_index[k]], strict=False) for k in range(n)]
+        except (ValueError, TypeError, RecursionError) as ex:
+            probs.append({"i": first, "why": f"a record of the epoch is not canonicalizable: {type(ex).__name__}"})
+            continue
+        if merkle_root(leaves).hex() != roots[eid]:
+            probs.append({"i": first, "why": f"the {n} records of the epoch, in leaf_index order, do not rebuild its merkle_root: leaves are "
+                                             "missing or the batch objects are inconsistent (an anchor with leaf_count tells which)"})
+            continue
+        for k in range(n):
+            i = by_index[k]
+            path = records[i]["batch"].get("inclusion_proof")
+            if path is None:
+                continue
+            try:
+                if not isinstance(path, list) or len(path) > 64 or not all(
+                        isinstance(st, dict) and _hex64(st.get("hash")) and st.get("side") in ("left", "right") for st in path):
+                    raise ValueError("inclusion_proof malformed")
+                if root_from_path(leaves[k], path).hex() != roots[eid]:
+                    raise ValueError("inclusion proof does not lead to merkle_root")
+                if index_from_path(path, n) != k:
+                    raise ValueError("inclusion proof proves another leaf_index")
+            except ValueError as ex:
+                probs.append({"i": i, "why": f"batch: {ex}"})
+    return {"state": "absent" if not n_batches else ("fail" if probs else "pass"), "problems": probs}
+
+
 def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = None,
                  keys: Optional[Dict[str, Any]] = None, agent_kid: Optional[str] = None,
                  require_signatures: bool = False, consequential: Optional[Callable[[Dict[str, Any]], bool]] = None,
                  external_timestamp_ca_file: Optional[str] = None, allow_legacy_03: bool = False,
-                 tombstone_kids: Optional[List[str]] = None, recorder_kid: Optional[str] = None) -> Dict[str, Any]:
-    """Verify one AAT (-04) chain offline, fail-closed. Checks (draft sections): mandatory fields and vocabularies
+                 tombstone_kids: Optional[List[str]] = None, recorder_kid: Optional[str] = None,
+                 revision: Optional[str] = None, strict: bool = True, require_complete: bool = False,
+                 anchored_head: Optional[Dict[str, Any]] = None, heartbeat_tolerance: float = HEARTBEAT_TOLERANCE,
+                 prior_tail_hash: Optional[str] = None) -> Dict[str, Any]:
+    """Verify one AAT chain offline, fail-closed, by ONE revision of the draft (-04 ... -12), named in the verdict.
+
+    WHICH REVISION (`revision`, `_resolve_revision`): the caller's; else the one the genesis declares
+    (action_detail.draft_revision); else inferred — no record carries `principal` -> -06 (the draft's mixed-revision
+    rule, §3.1: such a chain is judged as 0.16.0 judged it, and what it would owe to -07 ... -12 is NOT checked: said in
+    a warning), otherwise -12. What each revision adds here: -05 `sequence_number` (all or none, 0 on the genesis, +1),
+    heartbeat records and the genesis `heartbeat_interval_s` (a silence longer than `heartbeat_tolerance` x the cadence
+    is evidence of missing records: completeness "gaps"), `prior_generation_tail` on a genesis only (compared with
+    `prior_tail_hash` when given, else recorded, not verified); -06 `completeness`: "complete" only when the chain ends
+    in a close record, else "inconclusive" (§6.3 step 10), "gaps" when step 9 found evidence of missing records —
+    `require_complete=True` makes anything but "complete" a problem; `anchored_head` = {record_hash, record_count}
+    (§6.3 step 9c): the record at that position must hash to it, a shorter chain is a problem (with strict=False:
+    "gaps"); -07 `principal` mandatory and typed, and two rules the text has had since -04 and 0.16.0 did
+    not enforce: `agent_version` a Semantic Version, `downgraded: true` at L2+ a problem (through -06: as 0.16.0); -08 `platform_attestation` typed and BOUND to the chain head (its result is not verified here) and
+    recording_mode "hardware-attested"; -09 `Ed25519`; -10 at L2+ a self-recorded session and a null `authority_ref`
+    are problems (MUST); -11 completeness statements (§8.5): typed, and recomputed when their scope is this session
+    alone; -12 the JCS numeric profile (§6.1): an integer outside +/-(2^53-1) is a problem (the recomputation is
+    indeterminate), other out-of-profile numbers are named in a warning; a close record that is neither signed nor
+    anchored is reported as not integrity-protected (§8.3). At every revision a top-level member the draft does not
+    define is named in a warning (hashed and chained, not checked).
+    `strict=False` is the draft's minimum as its author's conformance corpus reads it: a hybrid record whose
+    `signature_classical` fails is accepted on its ML-DSA-65 signature with a warning (§6.2 MAY), a `delegation` below
+    L2 without `trust_assignment` is a warning (§5.3 names tool_call and decision), a chain shorter than the anchored
+    head is "gaps". The default is the stricter reading this module has always applied.
+
+    Checks (draft sections): mandatory fields and vocabularies
     (§3.1), UUID v4 identifiers, RFC 3339 UTC monotonic timestamps, sizes and the aat_ prefix (§3.3), §7 REQUIRED
     action_detail fields, record_phase rules (§4.2, §8.1, §8.3), recording independence (§5.1/5.2 — with
     `agent_kid`, the RFC 7638 thumbprint of the agent's key, an independently recorded record signed by that key
@@ -1039,14 +1428,34 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
     problem, and without an applicable authority a signed tombstone is accepted with a warning naming its signer. The kid a
     signature is judged by is the thumbprint of the key that VERIFIED it (so the -03 fallback key is judged like any other). With `keys` (even empty) or `pubkey_pem`, every record must be signed;
     with `agent_kid` or `recorder_kid` too, and with `tombstone_kids` every tombstone (20/11/2026: an unsigned chain was ok with a pin never compared).
-    Returns {ok, records, problems, warnings, signatures_verified, hybrid_verified, tombstones, keys_rejected, draft, scope}."""
+    Returns {ok, records, problems, warnings, signatures_verified, hybrid_verified, tombstones, keys_rejected, draft,
+    revision, revision_basis, completeness, close_summary_protected, principal_not_recorded, unknown_fields, merkle,
+    completeness_statements, scope}."""
     problems: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
     if not isinstance(records, list):
         return {"ok": False, "records": 0, "problems": [{"i": -1, "why": "records is not a list"}], "warnings": [],
-                "signatures_verified": 0, "hybrid_verified": 0, "tombstones": 0, "keys_rejected": [], "draft": AAT_DRAFT, "scope": ""}
+                "signatures_verified": 0, "hybrid_verified": 0, "tombstones": 0, "keys_rejected": [], "draft": AAT_DRAFT,
+                "revision": None, "revision_basis": "", "completeness": "inconclusive", "close_summary_protected": None,
+                "principal_not_recorded": 0, "unknown_fields": [], "merkle": "absent", "completeness_statements": [], "scope": ""}
     keyset = _KeySet(keys, pubkey_pem)
     keyset.allow_legacy = allow_legacy_03
+    keyset.hybrid_required = bool(strict)
+    rev, rev_basis = _resolve_revision(records, revision, problems, warnings)
+    if isinstance(heartbeat_tolerance, bool) or not isinstance(heartbeat_tolerance, (int, float)) or not 1 <= heartbeat_tolerance < float("inf"):
+        problems.append({"i": -1, "why": "heartbeat_tolerance must be a finite number >= 1"})
+        heartbeat_tolerance = HEARTBEAT_TOLERANCE
+    if prior_tail_hash is not None and not _hex64(prior_tail_hash):
+        problems.append({"i": -1, "why": "prior_tail_hash must be a 64-character lowercase hex string"})
+        prior_tail_hash = None
+    gaps: List[str] = []                       # §6.3 step 9: evidence of missing records
+    unknown_fields: set = set()
+    no_principal = 0
+    statements: List[Dict[str, Any]] = []
+    attested = False
+    l2_self_reported = False
+    last_sig_ok = False
+    seq_used = rev >= FIELD_SINCE["sequence_number"] and any(isinstance(r, dict) and "sequence_number" in r for r in records)
     if tombstone_kids is not None and not (isinstance(tombstone_kids, (list, tuple, set)) and all(isinstance(k, str) for k in tombstone_kids)):
         problems.append({"i": -1, "why": "tombstone_kids must be a list of kid strings"})
         tombstone_kids = None
@@ -1077,7 +1486,12 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
                  and r["recording_component"] != r.get("agent_id")}
     if isinstance(gd0.get("recording_component_id"), str) and gd0.get("recording_mode") == "independent":
         recorders.add(gd0["recording_component_id"])
-    session_independent = gd0.get("recording_mode") == "independent" or bool(recorders)
+    session_independent = gd0.get("recording_mode") == "independent" or bool(recorders) \
+        or (rev >= FIELD_SINCE["platform_attestation"] and gd0.get("recording_mode") == "hardware-attested")   # §5.4: MUST satisfy §5.2
+    hb = gd0.get("heartbeat_interval_s") if rev >= EVENT_SINCE["heartbeat"] else None
+    if rev >= EVENT_SINCE["heartbeat"] and "heartbeat_interval_s" in gd0 and (type(hb) is not int or hb <= 0):
+        problems.append({"i": 0, "why": "genesis heartbeat_interval_s must be a positive integer number of seconds (§8.4)"})
+        hb = None
     # The session's recorder (§5.2: one independent recorder): the genesis' recording_component_id when it is among the
     # recorders, else the first in code point order. Chosen ONCE: it was a min() over all recorders for every record,
     # quadratic in a chain whose records each name their own (measured 20/11/2026: 4000 records 4.13 s, 0.29 s with one)
@@ -1085,6 +1499,7 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
     keys_given = keys is not None or pubkey_pem is not None
     prev_hashes_raw: List[bytes] = []
     for i, r in enumerate(records):
+        last_sig_ok = False
         if not isinstance(r, dict):
             problems.append({"i": i, "why": "record is not an object"}); continue      # prev is NOT reset (no genesis mid-chain)
         rid = r.get("record_id") if isinstance(r.get("record_id"), str) else repr(type(r.get("record_id")))
@@ -1095,6 +1510,10 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
             if f not in r:
                 problems.append({"i": i, "why": f"missing mandatory field {f}" +
                                  (" (mandatory since -01: a -00 chain must be re-exported)" if f == "record_phase" else "")})
+        if "principal" not in r:
+            no_principal += 1
+        _check_principal(i, r, rev, problems, warnings)
+        unknown_fields.update(str(k)[:60] for k in r if k not in TOP_LEVEL_FIELDS or FIELD_SINCE.get(k, 0) > rev)
         if r.get("action_type") not in ACTION_TYPES:
             problems.append({"i": i, "why": f"action_type not in vocabulary: {r.get('action_type')!r}"})
         if r.get("outcome") not in OUTCOMES:
@@ -1107,6 +1526,8 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
             problems.append({"i": i, "why": "action_detail is not an object"})
         if not isinstance(r.get("agent_version"), str) or not r.get("agent_version"):
             problems.append({"i": i, "why": "agent_version is not a non-empty string"})
+        elif rev >= 7 and not _SEMVER.match(r["agent_version"]):
+            problems.append({"i": i, "why": "agent_version is not a Semantic Version (§3.1; semver.org 2.0.0)"})
         for f in ("record_id", "session_id"):
             try:
                 u = uuid.UUID(str(r.get(f)))
@@ -1130,6 +1551,10 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
             if d is not None:
                 if last_ts is not None and d < last_ts:
                     problems.append({"i": i, "why": "timestamp earlier than the previous record (not monotonic)"})
+                elif last_ts is not None and hb is not None and (d - last_ts).total_seconds() > heartbeat_tolerance * hb:
+                    gaps.append(f"heartbeat silence before record {i}")
+                    warnings.append({"i": i, "why": f"{(d - last_ts).total_seconds():g} s without a record, more than {heartbeat_tolerance:g} x the declared "
+                                                    f"heartbeat_interval_s ({hb}): evidence of recorder silence or of missing records (§8.4, §6.3 step 9b)"})
                 last_ts = d
         if session0 is None:
             session0 = r.get("session_id")
@@ -1153,10 +1578,49 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
             problems.append({"i": i, "why": f"record not canonicalizable: {type(ex).__name__}"})
         if canonical_ok:
             w = _beyond_safe_int_warning(i, r)
-            if w:
+            if w and rev >= 12:
+                # §6.1 (-12): "MUST NOT silently coerce it: it either rejects the record or reports the recomputation as indeterminate"
+                problems.append({"i": i, "why": w["why"].split(": hashed and checked")[0] + ": outside the JCS numeric profile (§6.1, -12) — "
+                                 "the recomputation is indeterminate (the value read here may not be the one that was hashed or signed), the record is refused"})
+            elif w:
                 warnings.append(w)
-        _check_detail(i, r, problems, warnings)
-        _check_optional(i, r, problems, warnings)
+            off = _numbers_where(_no_batch(r), _off_profile_float) if rev >= 12 else []
+            if off:
+                more = f" (+{len(off) - 5} more)" if len(off) > 5 else ""
+                warnings.append({"i": i, "why": f"number(s) outside the JCS numeric profile of §6.1 (-12: integers within +/-(2^53-1)) at {', '.join(off[:5])[:300]}{more}: "
+                                                "hashed with the one serialisation RFC 8785 gives them; an implementation without a conformant serializer may disagree"})
+        _check_detail(i, r, problems, warnings, rev)
+        _check_optional(i, r, problems, warnings, rev)
+        if seq_used:
+            sn = r.get("sequence_number")
+            if "sequence_number" not in r:
+                problems.append({"i": i, "why": "sequence_number missing while other records of the session carry it (§3.3: all or none)"})
+            elif type(sn) is not int or sn != i:
+                problems.append({"i": i, "why": f"sequence_number is not {i}, the position of the record: MUST be 0 on the genesis and increase "
+                                                "by exactly 1 (§3.3) — a gap, a reorder or a missing record"})
+        if "prior_generation_tail" in r and rev >= FIELD_SINCE["prior_generation_tail"]:
+            pt = r["prior_generation_tail"]
+            if i != 0:
+                problems.append({"i": i, "why": "prior_generation_tail on a record that is not the genesis (§3.3 MUST NOT)"})
+            if not (isinstance(pt, dict) and isinstance(pt.get("prev_generation_id"), str) and (_URI.match(pt["prev_generation_id"]) or _uuid4_ok(pt["prev_generation_id"]))
+                    and _hex64(pt.get("tail_record_hash"))
+                    and ("tail_signer_kid" not in pt or (isinstance(pt["tail_signer_kid"], str) and _B64U.match(pt["tail_signer_kid"]) and len(pt["tail_signer_kid"]) == 43))
+                    and ("tail_signature" not in pt or (isinstance(pt["tail_signature"], str) and pt["tail_signature"]))):
+                problems.append({"i": i, "why": "prior_generation_tail needs prev_generation_id (URI or UUID) and tail_record_hash (64 lowercase hex); "
+                                                "tail_signer_kid (thumbprint) and tail_signature (string) if present (§3.2)"})
+            elif prior_tail_hash is not None and pt["tail_record_hash"] != prior_tail_hash:
+                problems.append({"i": i, "why": "prior_generation_tail.tail_record_hash is not the hash of the prior generation's last record (prior_tail_hash): "
+                                                "this chain does not continue that generation (§14.4)"})
+            elif i == 0:
+                warnings.append({"i": i, "why": "prior_generation_tail " + ("matches prior_tail_hash" if prior_tail_hash is not None else
+                                                "recorded, NOT verified (pass prior_tail_hash, the record_hash of the prior generation's last record)")
+                                 + ("; tail_signature recorded, NOT verified (the draft names neither its algorithm nor its encoding)" if "tail_signature" in pt else "")})
+            extra_pt = sorted(str(k) for k in pt if k not in ("prev_generation_id", "tail_record_hash", "tail_signer_kid", "tail_signature")) if isinstance(pt, dict) else []
+            if extra_pt:
+                warnings.append({"i": i, "why": f"prior_generation_tail carries members the draft does not define ({', '.join(extra_pt[:5])[:200]}): hashed and chained, not checked"})
+        if "platform_attestation" in r and rev >= FIELD_SINCE["platform_attestation"]:
+            attested = True
+            _check_platform_attestation(i, r, prev, problems, warnings)
         d = r.get("action_detail") if isinstance(r.get("action_detail"), dict) else {}
         is_tomb = r.get("action_type") == "lifecycle" and d.get("event") == "record_deleted"
         if r.get("action_type") == "tool_response" and isinstance(d.get("parent_call_id"), str) and d["parent_call_id"] not in call_ids:
@@ -1174,14 +1638,17 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
         low = r.get("trust_level") in ("L0", "L1")
         ta = r.get("trust_assignment") if isinstance(r.get("trust_assignment"), dict) else None
         downgraded = bool(ta and ta.get("downgraded") is True)
-        if low and (r.get("action_type") == "delegation" or (consequential is not None and r.get("action_type") in ("tool_call", "decision")
-                                                              and _safe_pred(consequential, r))) and not downgraded:
+        if low and not downgraded and consequential is not None and r.get("action_type") in ("tool_call", "decision") and _safe_pred(consequential, r):
             problems.append({"i": i, "why": "consequential action below L2 without trust_assignment.downgraded=true (§5.3)"})
+        elif low and not downgraded and r.get("action_type") == "delegation":
+            # §5.3 lists "any tool_call or decision whose action_detail indicates ... transfer of authority (delegation)": a
+            # `delegation` RECORD is a transfer of authority by definition (this module's reading); the author's corpus accepts it
+            (problems if strict else warnings).append({"i": i, "why": "consequential action below L2 without trust_assignment.downgraded=true (§5.3)"})
         # §5 recording independence
         if i == 0:
             recording_mode = d.get("recording_mode")
-            if recording_mode not in (None, "self", "independent"):
-                problems.append({"i": i, "why": "genesis recording_mode must be self or independent (§5)"})
+            if recording_mode not in (None, "self", "independent") and not (recording_mode == "hardware-attested" and rev >= FIELD_SINCE["platform_attestation"]):
+                problems.append({"i": i, "why": "genesis recording_mode must be self or independent (§5)" + ("" if rev < 8 else " or hardware-attested (§5.4)")})
             if recording_mode == "independent" and not _URI.match(str(d.get("recording_component_id", ""))):
                 problems.append({"i": i, "why": "independent recording: genesis needs recording_component_id (URI) (§5.2)"})
         if session_independent and "recording_component" not in r:
@@ -1233,12 +1700,19 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
                 allowed.add(session_recorder_kid)
             if allowed and primary not in allowed:
                 problems.append({"i": i, "why": f"tombstone signed by {primary!r}, not a deleting authority (agent_kid / recorder / tombstone_kids)"})
+            elif rev >= 6 and not session_independent and primary == session_agent_kid:
+                warnings.append({"i": i, "why": "tombstone signed by the agent's own key (§9.3 SHOULD NOT since -06: a compromised agent key could erase its own signed history)"})
             elif not allowed:
                 warnings.append({"i": i, "why": f"tombstone signed by {primary!r}: deleting authority not pinned (pass agent_kid / recorder_kid / tombstone_kids)"})
-        if not low and i == 0 and not session_independent:
+        if rev >= 10:
+            if r.get("trust_level") in ("L2", "L3", "L4") and not session_independent and not l2_self_reported:
+                l2_self_reported = True
+                problems.append({"i": i, "why": "record at trust level L2 or above in a session recorded by the agent itself (§5.2 MUST since -10: independent recording)"})
+        elif not low and i == 0 and not session_independent:
             warnings.append({"i": i, "why": "L2+ session recorded by the agent itself (§5.2 SHOULD: independent recording)"})
         if low is False and ta is not None and ta.get("downgraded") is True:
-            warnings.append({"i": i, "why": "trust_assignment.downgraded true on an L2+ record (§3.2: true only below the fail-safe default)"})
+            # §3.2: downgraded is true "if this action was assigned a trust level below its fail-safe default", and §5.3 puts that default at L2
+            (problems if rev >= 7 else warnings).append({"i": i, "why": "trust_assignment.downgraded true on an L2+ record (§3.2: true only below the fail-safe default)"})
         # nonce uniqueness (§14.5)
         n = r.get("nonce")
         if isinstance(n, str):
@@ -1297,6 +1771,44 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
                 problems.append({"i": i, "why": "tombstone as the last record: its tombstone_hash is bound to nothing and anything could follow — re-close the session"})
         elif "tombstone_hash" in r:
             problems.append({"i": i, "why": "tombstone_hash on a record that is not a tombstone"})
+        if r.get("action_type") == "lifecycle" and d.get("event") == "heartbeat" and hb is None and rev >= EVENT_SINCE["heartbeat"]:
+            warnings.append({"i": i, "why": "heartbeat record in a session whose genesis declares no heartbeat_interval_s (§8.4 SHOULD): silence cannot be measured"})
+        if r.get("action_type") == "lifecycle" and d.get("event") == "completeness_statement" and rev >= EVENT_SINCE["completeness_statement"]:
+            why_cs = _scope_of(d)
+            st: Dict[str, Any] = {"i": i, "checked": False, "ok": None}
+            if why_cs:
+                problems.append({"i": i, "why": f"completeness statement: {why_cs} (§8.5)"})
+            else:
+                try:
+                    if _parse_ts(d["as_of"]) > _parse_ts(ts):
+                        problems.append({"i": i, "why": "completeness statement claims an instant (as_of) after its own timestamp (§8.5)"})
+                    sc = d["scope"]
+                    if sc.get("session_ids") == [r.get("session_id")] and canonical_ok:
+                        # the records chained BEFORE the statement: one chained after it was produced after it, and a
+                        # record of the same millisecond as as_of could otherwise not be placed (declared reading)
+                        cnt, dig = completeness_set(r, records[:i])
+                        st.update(checked=True, ok=(cnt == d["record_count"] and dig == d["set_digest"]), record_count=cnt)
+                        # §9.3 after §8.5 (19/12/2026): a record of the set deleted AFTER the statement is a tombstone now, its
+                        # leaf (§6.4, over the whole record) is another one, and the draft has no rule to recompute the digest
+                        # (tombstone_hash is a record hash, not a leaf). The count is still the one claimed: not checkable,
+                        # said — a lawful deletion does not make the chain invalid, and the statement does not verify
+                        gone = cnt - completeness_set(r, [x for x in records[:i] if not _is_tombstone(x)])[0] if not st["ok"] else 0
+                        if gone and cnt == d["record_count"]:
+                            st.update(checked=False, ok=None, tombstones=gone)
+                            warnings.append({"i": i, "why": f"completeness statement NOT checkable: {gone} of the {cnt} record(s) it counts are tombstones (§9.3), and "
+                                                            "the set digest of §8.5 cannot be recomputed over a record deleted after the statement (the draft "
+                                                            "gives no rule) — the count matches; the statement does NOT verify here, so the absence of a "
+                                                            "record is evidence of nothing (§8.5)"})
+                        elif not st["ok"]:
+                            problems.append({"i": i, "why": f"completeness statement does not hold for the records presented: {cnt} in scope at as_of, it claims "
+                                                            f"{d['record_count']}" + ("" if cnt != d["record_count"] else ", and the set digest differs")
+                                                            + " (§8.5: records are missing, were added, or the claim is false — §14.7)"})
+                    else:
+                        warnings.append({"i": i, "why": "completeness statement whose scope is not this session alone: NOT checked here "
+                                                        "(completeness_set recomputes it from the custodian's records for the scope)"})
+                except (ValueError, TypeError, RecursionError) as ex:
+                    problems.append({"i": i, "why": f"completeness statement not checkable: {type(ex).__name__}"})
+            statements.append(st)
         # §8.3 close
         if r.get("action_type") == "lifecycle" and d.get("event") == "session_end":
             if i != len(records) - 1:
@@ -1316,10 +1828,13 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
             if not canonical_ok:
                 problems.append({"i": i, "why": "signature not verifiable: record not canonicalizable"})
             else:
-                ok, why, hyb = _verify_record_signatures(r, keyset)
+                ok, why, hyb = _verify_record_signatures(r, keyset, rev)
+                last_sig_ok = ok
                 if ok:
                     signed_ok += 1
                     hybrid_ok += 1 if hyb else 0
+                    if why.startswith("hybrid: signature_classical NOT valid"):
+                        warnings.append({"i": i, "why": why + " — accepted on the ML-DSA-65 signature alone (§6.2 MAY; strict=False), NOT hybrid-verified"})
                     if "high-S" in why:
                         warnings.append({"i": i, "why": "ES256 signature in high-S form: malleable (r, n−s) — an outsider can change this record's hash, not its content"})
                 elif is_tomb:
@@ -1357,12 +1872,54 @@ def verify_chain(records: List[Dict[str, Any]], pubkey_pem: Optional[bytes] = No
     if records and isinstance(records[-1], dict) and not (records[-1].get("action_type") == "lifecycle" and ld.get("event") == "session_end"):
         warnings.append({"i": len(records) - 1, "why": "no session close: the session is orphaned or the chain was truncated to a valid prefix (§8.3) — undetectable without the close or an external anchor"})
     if keyset.bad:
-        problems.append({"i": -1, "why": f"keys rejected (not a P-256 PEM / 1952-byte ML-DSA-65 key, or kid != thumbprint of the key): {keyset.bad}"})
+        problems.append({"i": -1, "why": f"keys rejected (not a P-256 PEM / 32-byte Ed25519 key / 1952-byte ML-DSA-65 key, or kid != thumbprint of the key): {keyset.bad}"})
+    closed = bool(records) and isinstance(records[-1], dict) and records[-1].get("action_type") == "lifecycle" and ld.get("event") == "session_end"
+    anchored_at_tail = False
+    if anchored_head is not None:
+        rc = anchored_head.get("record_count") if isinstance(anchored_head, dict) else None
+        if not (isinstance(anchored_head, dict) and set(anchored_head) == {"record_hash", "record_count"} and _hex64(anchored_head["record_hash"])
+                and isinstance(rc, int) and not isinstance(rc, bool) and rc >= 1):
+            problems.append({"i": -1, "why": "anchored_head must be {record_hash: 64 lowercase hex, record_count: a positive integer}"})
+        elif len(records) < rc:
+            gaps.append("shorter than the anchored head")
+            (problems if strict else warnings).append({"i": -1, "why": f"the chain has {len(records)} records, the anchored head fixed {rc}: shorter than "
+                                                       "the anchored head — records are missing (a rollback or a truncation; §6.3 step 9c)"})
+        else:
+            try:
+                at_head = isinstance(records[rc - 1], dict) and record_hash(records[rc - 1], strict=False) == anchored_head["record_hash"]
+            except (ValueError, TypeError, RecursionError):
+                at_head = False
+            if not at_head:
+                problems.append({"i": rc - 1, "why": "this record does not hash to the anchored head: the chain presented is not the one that was anchored (§6.3 step 9c)"})
+            else:
+                anchored_at_tail = rc == len(records)
+    if rev >= FIELD_SINCE["platform_attestation"] and recording_mode == "hardware-attested" and not attested:
+        problems.append({"i": 0, "why": "recording_mode hardware-attested without any platform_attestation (§5.4 MUST)"})
+    completeness = "gaps" if gaps else ("complete" if closed else "inconclusive")
+    if require_complete and completeness != "complete":
+        problems.append({"i": len(records) - 1, "why": f"completeness is {completeness}, and a complete session was required (§6.3 steps 9-10)"})
+    close_protected = (last_sig_ok or anchored_at_tail) if closed else None
+    if closed and not close_protected and rev >= 12:
+        warnings.append({"i": len(records) - 1, "why": "close record neither signed (with a signature verified here) nor externally anchored: its record_count, "
+                                                       "duration_ms and other summary fields are NOT integrity-protected (§8.3, -12)"})
+    if rev < FIELD_SINCE["principal"] and no_principal and not rev_basis.startswith("06 (inferred"):
+        warnings.append({"i": -1, "why": f"principal not recorded on {no_principal} record(s) (records of -06 and earlier predate the field, §3.1)"})
+    if unknown_fields:
+        warnings.append({"i": -1, "why": f"top-level member(s) this revision of the draft (-{rev:02d}) does not define: {', '.join(sorted(unknown_fields)[:10])}"
+                                         + (f" (+{len(unknown_fields) - 10} more)" if len(unknown_fields) > 10 else "") + " — hashed and chained, NOT checked"})
+    batches = check_batches(records)
+    for pb in batches["problems"][:5]:
+        warnings.append({"i": pb["i"], "why": "batch objects, checked without an anchor (§6.3 step 8): " + pb["why"]})
     return {"ok": not problems, "records": len(records), "problems": problems, "warnings": warnings,
             "signatures_verified": signed_ok, "hybrid_verified": hybrid_ok, "tombstones": tombstones,
             "keys_rejected": list(keyset.bad), "draft": AAT_DRAFT,
-            "scope": ("chain + vocabularies + §4.2/§5/§7/§8/§9/§13 rules + every signature present (ES256, ML-DSA-65, hybrid), "
-                      "offline; does not prove the truth of the actions, only that the sequence was not altered since the "
+            "revision": f"{rev:02d}", "revision_basis": rev_basis, "completeness": completeness, "gaps": gaps,
+            "close_summary_protected": close_protected, "principal_not_recorded": no_principal,
+            "unknown_fields": sorted(unknown_fields), "merkle": batches["state"], "completeness_statements": statements,
+            "scope": ("chain + vocabularies + §4.2/§5/§7/§8/§9/§13 rules + every signature present (ES256, ML-DSA-65, Ed25519, hybrid), "
+                      "offline, by the revision named in `revision`; `completeness` is about the tail (§6.3 step 10), never an inference "
+                      "from record_count; the absence of a record is evidence of nothing outside the scope of a completeness statement "
+                      "that verifies (§8.5); does not prove the truth of the actions, only that the sequence was not altered since the "
                       "hashes were written. DECLARED LIMIT: without signatures the LAST record can be altered undetected "
                       "and a whole chain can be regenerated from scratch, and any record can be replaced by an unsigned "
                       "tombstone (§9.3); even with signatures, truncation to a valid prefix is undetectable here — a session close "
@@ -1418,6 +1975,14 @@ def mldsa65_thumbprint(public_key: bytes) -> str:
     return _thumbprint({"alg": "ML-DSA-65", "kty": "AKP", "pub": _b64u(public_key)})
 
 
+def ed25519_thumbprint(public_key: bytes) -> str:
+    """RFC 7638 JWK thumbprint of an Ed25519 key, with the required members of RFC 8037 §2: {"crv":"Ed25519",
+    "kty":"OKP","x":b64url(raw key)}."""
+    if len(public_key) != 32:
+        raise ValueError("Ed25519 public key is 32 bytes")
+    return _thumbprint({"crv": "Ed25519", "kty": "OKP", "x": _b64u(public_key)})
+
+
 def _signing_input(rec: Dict[str, Any]) -> bytes:
     """§6.2 step 3: SHA-256(JCS(record without the signature-VALUE fields and the detached batch))."""
     return hashlib.sha256(jcs({k: v for k, v in rec.items() if k not in SIGNATURE_VALUE_FIELDS and k != "batch"}, strict=False)).digest()
@@ -1450,7 +2015,8 @@ def _es256_sign(msg: bytes, private_key_pem: bytes) -> Tuple[str, str]:
 
 def sign_record(rec: Dict[str, Any], key: Any) -> Dict[str, Any]:
     """§6.2: `key` = ECDSA P-256 private PEM bytes → ES256 (IEEE P1363 r||s, base64url), or an ML-DSA-65 signer object
-    (`.sign(bytes)`, `.public_key_b64`) → ML-DSA-65 raw signature (empty context) over the 32-byte hash. Sets `sig_alg`
+    (`.sign(bytes)`, `.public_key_b64`) → ML-DSA-65 raw signature (empty context) over the 32-byte hash, or an Ed25519
+    identity (`signing.Identity`: `.sign(bytes)` → base64, a 32-byte `.public_key_b64`) → Ed25519 (-09). Sets `sig_alg`
     and `signer_kid` BEFORE signing (they are covered). Sign BEFORE computing the next record's prev_hash."""
     out = {k: v for k, v in rec.items() if k not in SIGNATURE_VALUE_FIELDS + ("signer_kid_classical",)}
     _refuse_beyond_safe_int(out, "sign_record")
@@ -1461,6 +2027,16 @@ def sign_record(rec: Dict[str, Any], key: Any) -> Dict[str, Any]:
         out["signer_kid"] = p256_thumbprint(sk.public_key().public_bytes(serialization.Encoding.PEM,
                                                                           serialization.PublicFormat.SubjectPublicKeyInfo))
         out["signature"], _ = _es256_sign(_signing_input(out), bytes(key))
+        return out
+    pk = getattr(key, "public_key_b64", None)
+    if isinstance(pk, str) and len(pk) == 44:           # 32 bytes in base64: an Ed25519 identity (signing.Identity), -09 §6.2 step 4c
+        raw = base64.b64decode(pk, validate=True)
+        out["sig_alg"] = "Ed25519"
+        out["signer_kid"] = ed25519_thumbprint(raw)
+        sig = base64.b64decode(key.sign(_signing_input(out)), validate=True)       # pure EdDSA over the 32-byte hash
+        if len(sig) != 64:
+            raise ValueError("Ed25519 signature is 64 bytes")
+        out["signature"] = _b64u(sig)
         return out
     out["sig_alg"] = "ML-DSA-65"
     out["signer_kid"] = mldsa65_thumbprint(_pq_pub_raw(key))
@@ -1494,7 +2070,7 @@ def sign_record_hybrid(rec: Dict[str, Any], pq_signer: Any, classical_private_ke
 
 
 class _KeySet:
-    """kid → ("ES256", pem bytes) | ("ML-DSA-65", raw 1952 bytes), each kid CHECKED to be the RFC 7638 / AKP thumbprint of
+    """kid → ("ES256", pem bytes) | ("ML-DSA-65", raw 1952 bytes) | ("Ed25519", raw 32 bytes), each kid CHECKED to be the RFC 7638 / AKP thumbprint of
     its key (a poisoned map cannot relabel a key as the agent's or the recorder's — review round 5); `pubkey_pem` doubles
     as the -03 fallback key."""
 
@@ -1502,6 +2078,7 @@ class _KeySet:
         self.by_kid: Dict[str, Tuple[str, bytes]] = {}
         self.fallback: Optional[bytes] = pubkey_pem
         self.allow_legacy = False
+        self.hybrid_required = True
         self.bad: List[str] = []
         if keys is not None and not isinstance(keys, dict):
             self.bad.append("<keys is not a dict>")
@@ -1514,6 +2091,8 @@ class _KeySet:
                     alg, tp = "ES256", p256_thumbprint(bytes(k))
                 elif isinstance(k, (bytes, bytearray)) and len(k) == 1952:
                     alg, tp = "ML-DSA-65", mldsa65_thumbprint(bytes(k))
+                elif isinstance(k, (bytes, bytearray)) and len(k) == 32:
+                    alg, tp = "Ed25519", ed25519_thumbprint(bytes(k))
                 else:
                     self.bad.append(str(kid)); continue
                 if tp != str(kid):                        # signer_kid is self-certifying: a mislabelled key set is not a key set
@@ -1578,18 +2157,33 @@ def _mldsa_verify(sig_b64u: str, pub_raw: bytes, msg: bytes) -> Tuple[bool, str]
     return (True, "ok") if _m.verify_raw(pub_raw, msg, raw) else (False, "ML-DSA-65 verification failed")
 
 
-def _verify_record_signatures(rec: Dict[str, Any], keyset: _KeySet) -> Tuple[bool, str, bool]:
-    """(ok, reason, hybrid_ok). §6.3 step 3 with -03 fallback; hybrid: both must pass (declared, stricter than MAY).
-    Never raises: a record that cannot be canonicalized or a malformed field is (False, reason, False)."""
+def _ed25519_verify(sig_b64u: str, pub_raw: bytes, msg: bytes) -> Tuple[bool, str]:
+    """-09 §6.2 step 4c: pure EdDSA (RFC 8032) over the 32-byte hash, through signing.verify_signature — the package's
+    one Ed25519 check (a weak key never verifies; `cryptography`, or the pure-Python fallback without it)."""
+    from ..signing import verify_signature as _edv
     try:
-        return _verify_record_signatures_inner(rec, keyset)
+        raw = _b64u_dec(sig_b64u)
+    except ValueError as ex:
+        return False, str(ex)
+    if len(raw) != 64:
+        return False, "signature is not 64 bytes (Ed25519)"
+    ok = _edv(base64.b64encode(pub_raw).decode(), base64.b64encode(raw).decode(), msg)
+    return (True, "ok") if ok else (False, "Ed25519 verification failed")
+
+
+def _verify_record_signatures(rec: Dict[str, Any], keyset: _KeySet, rev: int = int(AAT_REVISION)) -> Tuple[bool, str, bool]:
+    """(ok, reason, hybrid_ok). §6.3 step 3 with -03 fallback; hybrid: both must pass (declared, stricter than MAY) unless
+    the key set says otherwise (`hybrid_required` False: verify_chain(strict=False)). Never raises: a record that cannot
+    be canonicalized or a malformed field is (False, reason, False)."""
+    try:
+        return _verify_record_signatures_inner(rec, keyset, rev)
     except (ValueError, TypeError, RecursionError) as ex:
         return False, f"not verifiable: {type(ex).__name__}", False
 
 
-def _verify_record_signatures_inner(rec: Dict[str, Any], keyset: _KeySet) -> Tuple[bool, str, bool]:
+def _verify_record_signatures_inner(rec: Dict[str, Any], keyset: _KeySet, rev: int) -> Tuple[bool, str, bool]:
     alg = rec.get("sig_alg", "ES256")
-    if alg not in SIG_ALGS:
+    if not isinstance(alg, str) or alg not in SIG_ALGS or SIG_ALG_SINCE.get(alg, 0) > rev:
         return False, "sig_alg not in the registry", False
     kid = rec.get("signer_kid")
     if kid is not None and not isinstance(kid, str):
@@ -1603,18 +2197,23 @@ def _verify_record_signatures_inner(rec: Dict[str, Any], keyset: _KeySet) -> Tup
     msg = _signing_input(rec)
     if not isinstance(rec.get("signature"), str):
         return False, "signature is not a string", False
-    ok, why = _es256_verify(rec, rec["signature"], key[1], msg) if alg == "ES256" else _mldsa_verify(rec["signature"], key[1], msg)
+    ok, why = (_es256_verify(rec, rec["signature"], key[1], msg) if alg == "ES256" else
+               _ed25519_verify(rec["signature"], key[1], msg) if alg == "Ed25519" else _mldsa_verify(rec["signature"], key[1], msg))
     if not ok:
         return False, why, False
     if "signature_classical" in rec:
         ck = keyset.resolve(rec.get("signer_kid_classical"), "ES256") if isinstance(rec.get("signer_kid_classical"), str) else None
         if ck is None or ck[0] != "ES256":
-            return False, "hybrid: no ES256 key for signer_kid_classical", False
-        if not isinstance(rec["signature_classical"], str):
-            return False, "hybrid: signature_classical is not a string", False
-        cok, cwhy = _es256_verify(rec, rec["signature_classical"], ck[1], msg)
+            cok, cwhy = False, "no ES256 key for signer_kid_classical"
+        elif not isinstance(rec["signature_classical"], str):
+            cok, cwhy = False, "signature_classical is not a string"
+        else:
+            cok, cwhy = _es256_verify(rec, rec["signature_classical"], ck[1], msg)
+            cwhy = cwhy if cok else f"signature_classical invalid: {cwhy}"
+        if not cok and not keyset.hybrid_required:
+            return True, f"hybrid: signature_classical NOT valid ({cwhy})", False
         if not cok:
-            return False, f"hybrid: signature_classical invalid: {cwhy}", False
+            return False, f"hybrid: {cwhy}", False
         return True, cwhy, True
     return True, why, False
 
@@ -1675,10 +2274,17 @@ def _at_pointer(obj: Any, ptr: str) -> Any:
 
 
 def from_jsonl(text: str) -> List[Dict[str, Any]]:
+    """§10.1: one JSON object per line, lines separated by ONE U+000A. "Each line MUST be a valid JSON object": an empty
+    line between records, or more than one after the last, is refused (until 0.16.0 empty lines were skipped); the
+    file may or may not end with a newline. A leading byte order mark is read over (§10.1: SHOULD be without one —
+    the CLI says so in a warning)."""
     out = []
-    for n, line in enumerate(text.split("\n")):
+    lines = text[1:].split("\n") if text[:1] == "\ufeff" else text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()                                     # the newline that ends the last record
+    for n, line in enumerate(lines):
         if line == "":
-            continue
+            raise ValueError(f"JSONL line {n + 1}: empty line (§10.1: each line MUST be a valid JSON object)")
         try:
             obj = loads_bounded(line, parse_constant=_no_constant, parse_float=_finite_float, object_pairs_hook=_no_dup_keys)
         except json.JSONDecodeError as ex:
@@ -1718,13 +2324,14 @@ CSV_COLUMNS = ("record_id", "timestamp", "agent_id", "agent_version", "session_i
 
 
 def to_csv(records: List[Dict[str, Any]]) -> str:
-    """§10.3: RFC 4180 CSV with the draft's header row; action_detail as JSON. LOSSY (optional fields, signatures and
+    """§10.3: RFC 4180 CSV with the draft's header row; action_detail as its JCS form (RFC 8785; §10.4 MUST since -05 —
+    until 0.16.0 it was json.dumps with sorted keys, which escapes non-ASCII and writes 1.0 where JCS writes 1). LOSSY (optional fields, signatures and
     batch objects are not exported) and MUST NOT be the authoritative record — keep the JSONL."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(CSV_COLUMNS)
     for r in records:
-        w.writerow([_csv_safe(json.dumps(r.get(c), separators=(",", ":"), sort_keys=True, allow_nan=False) if c == "action_detail"
+        w.writerow([_csv_safe(jcs(r.get(c), strict=False).decode() if c == "action_detail"       # JCS: §10.3/§10.4 MUST since -05
                               else ("" if r.get(c) is None else str(r.get(c)))) for c in CSV_COLUMNS])
     return buf.getvalue()
 
@@ -1738,7 +2345,7 @@ def _csv_safe(v: str) -> str:
 # ── CLI ─────────────────────────────────────────────────────────────────────────────────────
 def _load_key_arg(spec: str) -> Tuple[str, Any]:
     """`kid=path` → (kid, key bytes): a PEM file is an ES256 key, a 1952-byte file (raw) or a base64 text file is
-    ML-DSA-65."""
+    ML-DSA-65 (1952 bytes) or Ed25519 (32 bytes)."""
     if "=" not in spec:
         raise ValueError("--key expects kid=path")
     kid, path = spec.split("=", 1)
@@ -1782,9 +2389,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return code if write_receipt(text) else EX_IOERR
     p = CliParser(prog="omega-evidence-aat")
     sub = p.add_subparsers(dest="cmd", required=True)
-    v = sub.add_parser("verify", help="verify an AAT (-04) chain offline")
+    v = sub.add_parser("verify", help=f"verify an AAT chain offline, by one revision of the draft (-{AAT_REVISIONS[0]} ... -{AAT_REVISION})")
     v.add_argument("chain", help="JSONL, one record per line, genesis first")
-    v.add_argument("--key", action="append", default=[], help="kid=path (P-256 PEM, or raw/base64 ML-DSA-65 public key)")
+    v.add_argument("--key", action="append", default=[], help="kid=path (P-256 PEM; ML-DSA-65 raw or base64; Ed25519 base64)")
     v.add_argument("--pubkey", help="P-256 public PEM: -03 fallback key (records without signer_kid)")
     v.add_argument("--agent-kid", help="RFC 7638 / AKP thumbprint of the agent's key: pins self-recorded records and tombstones to it, and forbids it in independent sessions")
     v.add_argument("--require-signatures", action="store_true")
@@ -1794,11 +2401,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     v.add_argument("--epochs-complete", action="store_true", help="an epoch with anchored leaves missing from the chain is a problem")
     v.add_argument("--tombstone-kid", action="append", default=[], help="kid of a deleting authority allowed to sign tombstones (repeatable)")
     v.add_argument("--recorder-kid", help="RFC 7638 / AKP thumbprint of the independent recorder's key (independent sessions)")
+    v.add_argument("--revision", choices=AAT_REVISIONS, help="judge the chain by this revision (default: the one the genesis declares, else inferred: no principal anywhere = -06, otherwise the current one)")
+    v.add_argument("--draft-reading", action="store_true", help="the draft's minimum instead of this module's stricter reading (verify_chain strict=False)")
+    v.add_argument("--require-complete", action="store_true", help="a chain whose completeness is not 'complete' (no close record, or evidence of missing records) is a problem")
+    v.add_argument("--anchored-head", help="HASH:COUNT — an externally anchored head: the record_hash of record COUNT-1 (section 6.3 step 9c)")
+    v.add_argument("--heartbeat-tolerance", type=float, default=HEARTBEAT_TOLERANCE, help="a silence longer than this many declared heartbeat intervals is a gap (default 2)")
+    v.add_argument("--prior-tail-hash", help="record_hash of the last record of the prior generation, compared with the genesis prior_generation_tail")
     c = sub.add_parser("csv", help="print the chain as §10.3 CSV (lossy, not authoritative)")
     c.add_argument("chain")
     a = p.parse_args(argv)
     try:
-        records = from_jsonl(_text_of(read_input(a.chain)))
+        text = _text_of(read_input(a.chain))
+        records = from_jsonl(text)
     except (OSError, ValueError, UnicodeDecodeError) as ex:
         return emit(json.dumps({"ok": False, "error": f"{type(ex).__name__}: {ex}"}) + "\n", 2)
     if a.cmd == "csv":
@@ -1810,9 +2424,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             pub = read_input(a.pubkey)
     except (OSError, ValueError) as ex:
         return emit(json.dumps({"ok": False, "error": f"{type(ex).__name__}: {ex}"}) + "\n", 2)
+    head = None
+    if a.anchored_head:
+        h, _, c = a.anchored_head.partition(":")
+        head = {"record_hash": h, "record_count": int(c) if c.isascii() and c.isdigit() else c}       # a malformed one is a problem of the verdict
     try:
         out = verify_chain(records, pubkey_pem=pub, keys=keys or None, agent_kid=a.agent_kid, require_signatures=a.require_signatures,
-                           external_timestamp_ca_file=a.tsa_ca, allow_legacy_03=a.allow_legacy_03, tombstone_kids=a.tombstone_kid or None, recorder_kid=a.recorder_kid)
+                           external_timestamp_ca_file=a.tsa_ca, allow_legacy_03=a.allow_legacy_03, tombstone_kids=a.tombstone_kid or None, recorder_kid=a.recorder_kid,
+                           revision=a.revision, strict=not a.draft_reading, require_complete=a.require_complete, anchored_head=head,
+                           heartbeat_tolerance=a.heartbeat_tolerance, prior_tail_hash=a.prior_tail_hash)
+        if text[:1] == "\ufeff":
+            out["warnings"].append({"i": -1, "why": "the file starts with a byte order mark (§10.1: SHOULD be UTF-8 without one)"})
     except CheckNotRun as ex:   # 0.11.4: neither ok nor a problem with the chain
         return not_run(ex)
     except Exception as ex:  # noqa: BLE001 — a verifier prints a verdict, never a traceback

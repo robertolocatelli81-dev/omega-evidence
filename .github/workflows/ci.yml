@@ -193,6 +193,14 @@ jobs:
             echo "::endgroup::"
           done
           exit $fail
+      - name: "Agent Audit Trail: the conformance corpus of the draft's author, at the commit of SOURCES.json (absent = FAIL here)"
+        if: matrix.cryptography == 'yes'
+        shell: bash
+        run: |
+          git init -q "$RUNNER_TEMP/aat-conformance"
+          git -C "$RUNNER_TEMP/aat-conformance" fetch -q --depth 1 https://github.com/razashariff/aat-conformance c8e3d94741148cc662d4c3e86088fe968b33e3f4
+          git -C "$RUNNER_TEMP/aat-conformance" checkout -q FETCH_HEAD
+          OE_REQUIRE_AAT_CONFORMANCE=1 OE_AAT_CONFORMANCE="$RUNNER_TEMP/aat-conformance" python tests/test_aat12_20261218.py -v TestAuthorCorpus
 
   fuzz-smoke:
     # Short, deterministic (fixed seed): the same 3 000 mutations on every push, plus the six positive controls

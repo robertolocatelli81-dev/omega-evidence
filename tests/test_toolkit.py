@@ -1100,7 +1100,7 @@ class TestAATInterop(unittest.TestCase):
         import uuid as _u
         with tempfile.TemporaryDirectory() as tmp:
             entries = list(self._log(tmp)._ledger.entries())
-            chains = aat.from_omega(entries, agent_version="1.2.3", trust_level="L1")
+            chains = aat.from_omega(entries, agent_version="1.2.3", trust_level="L1", revision="04")
             self.assertEqual(len(chains), 1)                                        # una catena = una sessione (§3)
             recs = next(iter(chains.values()))
             self.assertEqual(len(recs), 4)                                         # genesi + 3 azioni
@@ -1112,7 +1112,7 @@ class TestAATInterop(unittest.TestCase):
             self.assertEqual(recs[3]["human_override"]["operator_id"], "op-9")
             self.assertTrue(recs[1]["agent_id"].startswith("urn:omega:agent:"))
             self.assertEqual(len({r["session_id"] for r in recs}), 1)
-            self.assertEqual(chains, aat.from_omega(entries, agent_version="1.2.3", trust_level="L1"))   # deterministico
+            self.assertEqual(chains, aat.from_omega(entries, agent_version="1.2.3", trust_level="L1", revision="04"))   # deterministico
             self.assertEqual(_u.UUID(recs[1]["record_id"]).version, 4); self.assertEqual(_u.UUID(recs[1]["session_id"]).version, 4)
             v = aat.verify_chain(recs)
             self.assertTrue(v["ok"], v["problems"])
@@ -1138,14 +1138,14 @@ class TestAATInterop(unittest.TestCase):
             for bad in ({"action": "teleport"}, {"outcome": "meh"}, {"timestamp_utc": "garbage"}, {"timestamp_utc": "20260914T134000Z"}, {"agent_id": None}):
                 e2 = json.loads(json.dumps(entries)); e2[0].update(bad)
                 with self.assertRaises(ValueError):
-                    aat.from_omega(e2, "1.0")
+                    aat.from_omega(e2, "1.0", revision="04")
             e3 = json.loads(json.dumps(entries)); e3[0].pop("self_hash", None); e3[0].pop("record_sha3", None)
             with self.assertRaises(ValueError):
-                aat.from_omega(e3, "1.0")
+                aat.from_omega(e3, "1.0", revision="04")
             with self.assertRaises(ValueError):
-                aat.from_omega(entries, "1.0", session_ids={"sess-a": "not-a-uuid"})
+                aat.from_omega(entries, "1.0", session_ids={"sess-a": "not-a-uuid"}, revision="04")
             with self.assertRaises(ValueError):
-                aat.from_omega(entries, "1.0", trust_level="L9")
+                aat.from_omega(entries, "1.0", trust_level="L9", revision="04")
             # catena ESTERNA conforme (float, spiffe URI, genesi lifecycle) deve verificare
             g = {"record_id": aat._uuid4_from("g1"), "timestamp": "2026-09-14T13:40:00.000Z", "agent_id": "spiffe://x/y",
                  "agent_version": "1", "session_id": aat._uuid4_from("s"), "action_type": "lifecycle",
@@ -1167,10 +1167,10 @@ class TestAATInterop(unittest.TestCase):
         _, pub2 = aat.generate_p256_keypair()
         with tempfile.TemporaryDirectory() as tmp:
             entries = list(self._log(tmp)._ledger.entries())
-            recs = next(iter(aat.from_omega(entries, "1.0").values()))
+            recs = next(iter(aat.from_omega(entries, "1.0", revision="04").values()))
             broken = [aat.sign_record(r, priv) for r in recs]                   # firmare DOPO l export rompe la catena
             self.assertFalse(aat.verify_chain(broken, pubkey_pem=pub)["ok"])
-            signed = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv).values()))
+            signed = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, revision="04").values()))
             v = aat.verify_chain(signed, pubkey_pem=pub)
             self.assertTrue(v["ok"], v["problems"]); self.assertEqual(v["signatures_verified"], 4)
             self.assertFalse(aat.verify_chain(signed, pubkey_pem=pub2)["ok"])
@@ -1211,7 +1211,7 @@ class TestAAT04(unittest.TestCase):
 
     def _chain(self, tmp, **kw):
         from omega_evidence.interop import aat
-        return next(iter(aat.from_omega(self._log(tmp), "1.0", **kw).values()))
+        return next(iter(aat.from_omega(self._log(tmp), "1.0", **kw, revision="04").values()))
 
     def test_phases_and_section7_fields(self):
         from omega_evidence.interop import aat
@@ -1246,7 +1246,7 @@ class TestAAT04(unittest.TestCase):
             # actions whose §7 fields are not derivable are refused, never guessed
             e = self._log(tmp); e[0]["action"] = "delegation"
             with self.assertRaises(ValueError):
-                aat.from_omega(e, "1.0")
+                aat.from_omega(e, "1.0", revision="04")
 
     def test_thumbprints_kat(self):
         from omega_evidence.interop import aat
@@ -1280,7 +1280,7 @@ class TestAAT04(unittest.TestCase):
         priv2, pub2 = aat.generate_p256_keypair()
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True, revision="04").values()))
             kid = aat.p256_thumbprint(pub)
             self.assertTrue(all(r["sig_alg"] == "ES256" and r["signer_kid"] == kid for r in es))
             v = aat.verify_chain(es, keys={kid: pub})
@@ -1291,7 +1291,7 @@ class TestAAT04(unittest.TestCase):
             self.assertTrue(aat.verify_chain(es, keys={kid: pub}, agent_kid=kid)["ok"])       # self-recording: the agent's key is fine
             swapped = json.loads(json.dumps(es)); swapped[1]["signer_kid"] = aat.p256_thumbprint(pub2)
             self.assertFalse(aat.verify_chain(swapped, keys={kid: pub, aat.p256_thumbprint(pub2): pub2})["ok"])   # kid is signed
-            unsigned = next(iter(aat.from_omega(entries, "1.0").values()))
+            unsigned = next(iter(aat.from_omega(entries, "1.0", revision="04").values()))
             self.assertFalse(aat.verify_chain(unsigned, require_signatures=True)["ok"])
             self.assertFalse(aat.verify_chain(unsigned, keys={kid: pub})["ok"])               # keys given → every record must be signed (round 2)
             self.assertTrue(aat.verify_chain(unsigned)["ok"])                                  # no key, no claim
@@ -1319,14 +1319,14 @@ class TestAAT04(unittest.TestCase):
                 self.skipTest("ML-DSA-65 assente (cryptography >= 48)")
             kp = mldsa.MlDsaFileSigner.keygen(os.path.join(tmp, "pq.key")); signer = mldsa.MlDsaFileSigner(os.path.join(tmp, "pq.key"))
             pq_raw = base64.b64decode(kp["public_key_b64"]); pkid = aat.mldsa65_thumbprint(pq_raw)
-            pq = next(iter(aat.from_omega(entries, "1.0", pq_signer=signer).values()))
+            pq = next(iter(aat.from_omega(entries, "1.0", pq_signer=signer, revision="04").values()))
             self.assertTrue(all(r["sig_alg"] == "ML-DSA-65" and r["signer_kid"] == pkid and len(aat._b64u_dec(r["signature"])) == 3309 for r in pq))
             v = aat.verify_chain(pq, keys={pkid: kp["public_key_b64"]})
             self.assertTrue(v["ok"], v["problems"]); self.assertEqual(v["signatures_verified"], 4)
             self.assertFalse(aat.verify_chain(pq, keys={pkid: pub})["ok"])                     # ES256 key under an ML-DSA kid
             alt = json.loads(json.dumps(pq)); alt[2]["outcome"] = "failure"
             self.assertFalse(aat.verify_chain(alt, keys={pkid: pq_raw})["ok"])
-            hy = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, pq_signer=signer).values()))
+            hy = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, pq_signer=signer, revision="04").values()))
             self.assertTrue(all("signature_classical" in r and r["signer_kid_classical"] == kid for r in hy))
             v = aat.verify_chain(hy, keys={pkid: pq_raw, kid: pub})
             self.assertTrue(v["ok"], v["problems"]); self.assertEqual(v["hybrid_verified"], 4)
@@ -1334,7 +1334,7 @@ class TestAAT04(unittest.TestCase):
             bc = json.loads(json.dumps(hy)); bc[1]["signature_classical"] = hy[2]["signature_classical"]
             self.assertFalse(aat.verify_chain(bc, keys={pkid: pq_raw, kid: pub})["ok"])
             # independent recording: recorder's key must differ from the agent's
-            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, recording_component="urn:gw:1").values()))
+            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, recording_component="urn:gw:1", revision="04").values()))
             self.assertEqual(ind[0]["action_detail"]["recording_mode"], "independent")
             self.assertTrue(aat.verify_chain(ind, keys={aat.p256_thumbprint(pub2): pub2}, agent_kid=kid)["ok"])
             self.assertFalse(aat.verify_chain(ind, keys={aat.p256_thumbprint(pub2): pub2}, agent_kid=aat.p256_thumbprint(pub2))["ok"])
@@ -1396,7 +1396,7 @@ class TestAAT04(unittest.TestCase):
         priv2, pub2 = aat.generate_p256_keypair(); kid2 = aat.p256_thumbprint(pub2)
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True, revision="04").values()))
             # attacker with write access: record 2 → tombstone with tombstone_hash := record 3's public prev_hash, stale signature kept
             forged = json.loads(json.dumps(es))
             forged[2] = {**{k: forged[2][k] for k in ("record_id", "timestamp", "agent_id", "agent_version", "session_id", "parent_record_id",
@@ -1420,7 +1420,7 @@ class TestAAT04(unittest.TestCase):
             edited = json.loads(json.dumps(good)); edited[2]["action_detail"]["deletion_reason"] = "other"
             self.assertFalse(aat.verify_chain(edited, keys={kid: pub, kid2: pub2}, tombstone_kids=[kid2])["ok"])   # tombstone content is signed
             # unsigned chain: tombstone accepted with the §9.3 warning
-            plain = next(iter(aat.from_omega(entries, "1.0", close=True).values()))
+            plain = next(iter(aat.from_omega(entries, "1.0", close=True, revision="04").values()))
             plain[2] = aat.tombstone(plain[2], "gdpr_art17", "2099-01-01T00:00:00Z")
             v = aat.verify_chain(plain); self.assertTrue(v["ok"], v["problems"]); self.assertTrue(any("unsigned tombstone" in w["why"] for w in v["warnings"]))
             # hostile inputs: problems, never exceptions (also through the CLI path from_jsonl)
@@ -1439,8 +1439,8 @@ class TestAAT04(unittest.TestCase):
                 aat.jcs(json.loads("[" * 600 + "]" * 600))
             # independent recording MUST be signed (§5.2); the agent's key in the classical slot is caught too
             with self.assertRaises(ValueError):
-                aat.from_omega(entries, "1.0", recording_component="urn:gw:1")                  # independent MUST be signed: export refuses
-            ind = json.loads(json.dumps(next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, recording_component="urn:gw:1").values()))))
+                aat.from_omega(entries, "1.0", recording_component="urn:gw:1", revision="04")                  # independent MUST be signed: export refuses
+            ind = json.loads(json.dumps(next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, recording_component="urn:gw:1", revision="04").values()))))
             for r in ind:
                 for k in ("signature", "sig_alg", "signer_kid"):
                     r.pop(k)
@@ -1451,7 +1451,7 @@ class TestAAT04(unittest.TestCase):
             if mldsa.available():
                 kp = mldsa.MlDsaFileSigner.keygen(os.path.join(tmp, "pq.key")); signer = mldsa.MlDsaFileSigner(os.path.join(tmp, "pq.key"))
                 pkid = aat.mldsa65_thumbprint(base64.b64decode(kp["public_key_b64"]))
-                hy = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, pq_signer=signer, recording_component="urn:gw:1").values()))
+                hy = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, pq_signer=signer, recording_component="urn:gw:1", revision="04").values()))
                 ks = {pkid: kp["public_key_b64"], kid: pub}
                 self.assertTrue(aat.verify_chain(hy, keys=ks, agent_kid=kid2)["ok"])
                 self.assertFalse(aat.verify_chain(hy, keys=ks, agent_kid=kid)["ok"])              # agent's key used for signature_classical
@@ -1483,7 +1483,7 @@ class TestAAT04(unittest.TestCase):
             self.assertFalse(any("RFC 3339" in p["why"] or "calendar" in p["why"] for p in aat.verify_chain(low)["problems"]))
             self.assertEqual(aat._rfc3339("2026-09-19t20:00:00.5+02:00"), "2026-09-19T18:00:00.500Z")
             # per-record independence: a foreign recording_component without recording_mode still needs the recorder's signature
-            sneaky = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv).values()))
+            sneaky = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, revision="04").values()))
             sneaky = json.loads(json.dumps(sneaky))
             for r in sneaky:
                 r["recording_component"] = "urn:gw:evil"
@@ -1491,10 +1491,10 @@ class TestAAT04(unittest.TestCase):
             # export: time order and size are enforced, never silently produce a red chain
             e2 = json.loads(json.dumps(entries)); e2[1]["timestamp_utc"] = "2000-01-01T00:00:00Z"
             with self.assertRaises(ValueError):
-                aat.from_omega(e2, "1.0")
+                aat.from_omega(e2, "1.0", revision="04")
             e3 = json.loads(json.dumps(entries)); e3[1]["reason"] = "x" * (260 * 1024)
             with self.assertRaises(ValueError):
-                aat.from_omega(e3, "1.0")
+                aat.from_omega(e3, "1.0", revision="04")
 
     def test_round2_hostile_epochs_export_never_invents(self):
         """Review round 2 (2026-09-19): verify_epochs and verify_chain never raise on hostile JSON; the export never
@@ -1508,7 +1508,7 @@ class TestAAT04(unittest.TestCase):
         priv, pub = aat.generate_p256_keypair(); kid = aat.p256_thumbprint(pub)
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True, revision="04").values()))
             an = aat.anchor_epoch(es, epoch_id=aat._uuid4_from("e"))
             hostile = [lambda r, a: r.__setitem__(1, "junk"), lambda r, a: r[1]["batch"].__setitem__("epoch_id", ["x"]),
                        lambda r, a: a[0].pop("epoch_id"), lambda r, a: r[1]["action_detail"].__setitem__("x", float("nan")),
@@ -1529,7 +1529,7 @@ class TestAAT04(unittest.TestCase):
                         lambda r: r[3].update({"margin_reproducible": "false", "decision_margin": 5, "margin_epsilon": 1})):
                 h = json.loads(json.dumps(es)); mut(h)
                 self.assertFalse(aat.verify_chain(h, keys={kid: pub})["ok"])
-            plain = next(iter(aat.from_omega(entries, "1.0", close=True).values()))            # unsigned: the rule itself, not the signature, must fire
+            plain = next(iter(aat.from_omega(entries, "1.0", close=True, revision="04").values()))            # unsigned: the rule itself, not the signature, must fire
             pm = json.loads(json.dumps(plain)); pm[3].update({"margin_reproducible": "false", "decision_margin": 5, "margin_epsilon": 1})
             self.assertTrue(any("must be a boolean" in p["why"] for p in aat.verify_chain(pm)["problems"]))
             pb = json.loads(json.dumps(plain)); pb[1]["batch"] = {"epoch_id": "not-a-uuid", "merkle_root": "0" * 64, "leaf_index": 0}
@@ -1542,16 +1542,16 @@ class TestAAT04(unittest.TestCase):
             for bad in ({"session_id": None}, {"outcome": "denied"}, {"outcome": "success"}):
                 e2 = json.loads(json.dumps(entries)); e2[0].update(bad)
                 with self.assertRaises(ValueError):
-                    aat.from_omega(e2, "1.0")
+                    aat.from_omega(e2, "1.0", revision="04")
             e3 = json.loads(json.dumps(entries)); e3[1]["record_sha3"] = e3[0]["record_sha3"]
             with self.assertRaises(ValueError):
-                aat.from_omega(e3, "1.0")
+                aat.from_omega(e3, "1.0", revision="04")
             with self.assertRaises(ValueError):
-                aat.from_omega(entries, "1.0", recording_component="urn:omega:agent:bot-7")
+                aat.from_omega(entries, "1.0", recording_component="urn:omega:agent:bot-7", revision="04")
             with self.assertRaises(ValueError):
                 aat.close_record(es[:-1], timestamp="2000-01-01T00:00:00Z")
             # -03 fallback never applies to an independent recorder; independence declared with own component is a problem
-            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, recording_component="urn:gw:1").values()))
+            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, recording_component="urn:gw:1", revision="04").values()))
             legacy = []
             for r in ind:
                 body = {k: v for k, v in r.items() if k not in ("signature", "sig_alg", "signer_kid")}
@@ -1583,7 +1583,7 @@ class TestAAT04(unittest.TestCase):
         priv2, pub2 = aat.generate_p256_keypair(); kid2 = aat.p256_thumbprint(pub2)
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True, revision="04").values()))
             self.assertEqual(es[-1]["action_detail"]["trigger"], "export"); self.assertIn("close_basis", es[-1]["action_detail"])
             self.assertNotIn("task_complete", json.dumps(es))
             # one agent per chain (verify) and per session (export)
@@ -1591,9 +1591,9 @@ class TestAAT04(unittest.TestCase):
             self.assertTrue(any("one agent" in p["why"] for p in aat.verify_chain(two)["problems"]))
             e2 = json.loads(json.dumps(entries)); e2[1]["agent_id"] = "bot-8"
             with self.assertRaises(ValueError):
-                aat.from_omega(e2, "1.0")
+                aat.from_omega(e2, "1.0", revision="04")
             # self-recorded chain signed by a non-agent key in the key set: problem when agent_kid is given
-            other = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, close=True).values()))
+            other = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, close=True, revision="04").values()))
             self.assertTrue(aat.verify_chain(other, keys={kid: pub, kid2: pub2})["ok"])
             self.assertTrue(any("6.3 step 3a" in p["why"] for p in aat.verify_chain(other, keys={kid: pub, kid2: pub2}, agent_kid=kid)["problems"]))
             self.assertTrue(aat.verify_chain(es, keys={kid: pub, kid2: pub2}, agent_kid=kid)["ok"])
@@ -1602,7 +1602,7 @@ class TestAAT04(unittest.TestCase):
             nolc = {k: v for k, v in an.items() if k != "leaf_count"}
             self.assertTrue(any("anchor malformed" in p["why"] for p in aat.verify_epochs(es[:3], [nolc])["problems"]))
             # fullmatch: a trailing newline is not a hex digest / nonce / country code
-            plain = next(iter(aat.from_omega(entries, "1.0", close=True).values()))
+            plain = next(iter(aat.from_omega(entries, "1.0", close=True, revision="04").values()))
             for mut, word in ((lambda r: r[-1]["action_detail"].update({"session_hash": r[-1]["action_detail"]["session_hash"] + "\n"}), "session_hash"),
                               (lambda r: r[-1].update({"nonce": "b" * 32 + "\n"}), "nonce"),
                               (lambda r: r[-1].update({"jurisdiction": "IT\n"}), "jurisdiction"),
@@ -1624,14 +1624,14 @@ class TestAAT04(unittest.TestCase):
             if mldsa.available():
                 kp = mldsa.MlDsaFileSigner.keygen(os.path.join(tmp, "pq.key")); signer = mldsa.MlDsaFileSigner(os.path.join(tmp, "pq.key"))
                 pkid = aat.mldsa65_thumbprint(base64.b64decode(kp["public_key_b64"]))
-                hy = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, pq_signer=signer).values()))
+                hy = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, pq_signer=signer, revision="04").values()))
                 bc = json.loads(json.dumps(hy)); bc[-1]["signature_classical"] = hy[-2]["signature_classical"]
                 self.assertTrue(any("signature_classical invalid" in p["why"] for p in aat.verify_chain(bc, keys={pkid: kp["public_key_b64"], kid: pub})["problems"]))
                 v = aat.verify_chain(hy, keys={pkid: pub, kid: pub}); self.assertFalse(v["ok"]); self.assertEqual(v["keys_rejected"], [pkid])   # ES256 key under the PQ kid: not its thumbprint
             # §13 fields only on decision records; L2+ self-recorded is a warning
             wrong = json.loads(json.dumps(plain)); wrong[1]["reproducibility_class"] = "reconstructable"
             self.assertTrue(any("decision records only" in p["why"] for p in aat.verify_chain(wrong)["problems"]))
-            l2 = next(iter(aat.from_omega(entries, "1.0", trust_level="L2", close=True).values()))
+            l2 = next(iter(aat.from_omega(entries, "1.0", trust_level="L2", close=True, revision="04").values()))
             self.assertTrue(any("5.2 SHOULD" in w["why"] for w in aat.verify_chain(l2)["warnings"]))
 
     def test_round4_session_independence_epochs_paths(self):
@@ -1648,7 +1648,7 @@ class TestAAT04(unittest.TestCase):
         privR, pubR = aat.generate_p256_keypair(); kidR = aat.p256_thumbprint(pubR)
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privR, recording_component="urn:gw:x").values()))
+            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privR, recording_component="urn:gw:x", revision="04").values()))
             nomode = json.loads(json.dumps(ind))
             for k in ("recording_mode", "recording_component_id"):
                 nomode[0]["action_detail"].pop(k)
@@ -1680,7 +1680,7 @@ class TestAAT04(unittest.TestCase):
             with self.assertRaises(ValueError):
                 aat.anchor_epoch([{"n": 2 ** 53 + 1}], epoch_id=aat._uuid4_from("b"))            # export refuses lossy integers
             # whole-epoch truncation: a warning by default, a problem with require_complete
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True, revision="04").values()))
             a1 = aat.anchor_epoch(es[:3], epoch_id=aat._uuid4_from("e1")); a2 = aat.anchor_epoch(es[3:], epoch_id=aat._uuid4_from("e2"))
             self.assertTrue(aat.verify_epochs(es, [a1, a2], require_complete=True)["ok"])
             ve = aat.verify_epochs(es[:3], [a1, a2], require_complete=True)
@@ -1698,8 +1698,8 @@ class TestAAT04(unittest.TestCase):
                 self.assertEqual(not any("external_timestamp token not verified" in p["why"] for p in v["problems"]), expect)
             # uppercase session id = same session; keys={} = every record must be signed; deleted_at before the record
             up = json.loads(json.dumps(entries)); sid4 = aat._uuid4_from("s4"); up[0]["session_id"] = sid4.upper(); up[1]["session_id"] = sid4; up[2]["session_id"] = "{" + sid4 + "}"
-            self.assertEqual(list(aat.from_omega(up, "1.0").keys()), [sid4])
-            plain = next(iter(aat.from_omega(entries, "1.0", close=True).values()))
+            self.assertEqual(list(aat.from_omega(up, "1.0", revision="04").keys()), [sid4])
+            plain = next(iter(aat.from_omega(entries, "1.0", close=True, revision="04").values()))
             self.assertFalse(aat.verify_chain(plain, keys={})["ok"]); self.assertTrue(aat.verify_chain(plain)["ok"])
             early = json.loads(json.dumps(plain)); early[1] = aat.tombstone(early[1], "x", "2020-01-01T00:00:00Z")
             self.assertTrue(any("deleted_at earlier" in p["why"] for p in aat.verify_chain(early)["problems"]))
@@ -1710,10 +1710,10 @@ class TestAAT04(unittest.TestCase):
             ve = aat.verify_epochs(np_, [a_all]); self.assertTrue(ve["ok"], ve["problems"]); self.assertTrue(any("rebuilding" in w["why"] for w in ve["warnings"]))
             self.assertFalse(aat.verify_epochs(np_[:3], [a_all])["ok"])
             with self.assertRaises(ValueError):
-                aat.from_omega(entries, "")
+                aat.from_omega(entries, "", revision="04")
             e_leap = json.loads(json.dumps(entries)); e_leap[0]["timestamp_utc"] = "2026-09-19T23:59:60Z"
             with self.assertRaises(ValueError):
-                aat.from_omega(e_leap, "1.0")
+                aat.from_omega(e_leap, "1.0", revision="04")
             neg = json.loads(json.dumps(plain)); neg[3].update({"margin_reproducible": True, "decision_margin": 0.001, "margin_epsilon": -1000})
             self.assertTrue(any("cannot be negative" in p["why"] for p in aat.verify_chain(neg)["problems"]))
 
@@ -1731,7 +1731,7 @@ class TestAAT04(unittest.TestCase):
         priv2, pub2 = aat.generate_p256_keypair(); kid2 = aat.p256_thumbprint(pub2)
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            byB = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, close=True).values()))
+            byB = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv2, close=True, revision="04").values()))
             relabel = json.loads(json.dumps(byB))
             for r in relabel:
                 r["signer_kid"] = kid                                   # claims the agent's kid (breaks the signature, but the map is the point)
@@ -1748,8 +1748,8 @@ class TestAAT04(unittest.TestCase):
             self.assertTrue(v["ok"], v["problems"]); self.assertTrue(any("high-S" in w["why"] for w in v["warnings"]))
             self.assertNotEqual(aat.record_hash(hi[-1]), aat.record_hash(byB[-1]))    # the malleated twin has another hash: declared
             # §13 names inside a tool_call's action_detail: preserved, warning only; at the top level: problem
-            plain = next(iter(aat.from_omega(entries, "1.0", close=True).values()))
-            open_ = next(iter(aat.from_omega(entries, "1.0").values()))                    # no close: the LAST record can be edited freely
+            plain = next(iter(aat.from_omega(entries, "1.0", close=True, revision="04").values()))
+            open_ = next(iter(aat.from_omega(entries, "1.0", revision="04").values()))                    # no close: the LAST record can be edited freely
             det = json.loads(json.dumps(open_)); det[-1]["action_detail"]["environment"] = "production"
             self.assertEqual(det[-1]["action_type"], "decision")                             # a decision: §13 names are checked, not just warned
             det[1]["action_detail"]["environment"] = "production"; det[2]["prev_hash"] = aat.record_hash(det[1]); det[3]["prev_hash"] = aat.record_hash(det[2])
@@ -1774,7 +1774,7 @@ class TestAAT04(unittest.TestCase):
         from omega_evidence.interop import aat
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            plain = next(iter(aat.from_omega(entries, "1.0", close=True).values()))
+            plain = next(iter(aat.from_omega(entries, "1.0", close=True, revision="04").values()))
             an = aat.anchor_epoch(plain, epoch_id=aat._uuid4_from("e"))
             forged = json.loads(json.dumps(plain))
             fake = json.loads(json.dumps(forged[3])); fake["action_detail"]["resource"] = "/etc/passwd"; fake.pop("batch"); fake["batch"] = {k: v for k, v in forged[3]["batch"].items() if k != "inclusion_proof"}
@@ -1785,7 +1785,7 @@ class TestAAT04(unittest.TestCase):
             self.assertFalse(aat.verify_epochs(plain, [dict(an, tsa={"tsa_url": "https://tsa", "token": None})])["ok"])
             e2 = json.loads(json.dumps(entries)); e2[0]["consistent"] = False
             with self.assertRaises(ValueError):
-                aat.from_omega(e2, "1.0")
+                aat.from_omega(e2, "1.0", revision="04")
             self.assertIn("DERIVED by the exporter", plain[1]["action_detail"]["record_phase_basis"])
             t1 = json.loads(json.dumps(plain)); t1[1] = aat.tombstone(t1[1], "gdpr", "2099-01-01T00:00:00Z")
             t2 = json.loads(json.dumps(t1)); t2[1] = aat.tombstone(t2[1], "gdpr (corrected reason)", "2099-01-01T00:30:00Z")
@@ -1820,12 +1820,12 @@ class TestAAT04(unittest.TestCase):
             return out
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privR, recording_component="urn:gw:x").values()))
+            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privR, recording_component="urn:gw:x", revision="04").values()))
             # 1. omission of recording_component, re-signed by the recorder itself: the omission rule, by message
             om = json.loads(json.dumps(ind)); om[2].pop("recording_component"); om = resign(om, privR, start=2)
             self.assertTrue(any("every record MUST carry recording_component" in p["why"] for p in aat.verify_chain(om, keys=ks, agent_kid=kid)["problems"]))
             # 2. session_end not last, chain re-linked: §8.3 rule by message
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=priv, close=True, revision="04").values()))
             moved = json.loads(json.dumps(es)); moved.insert(2, moved.pop()); moved = resign(moved, priv, start=1)
             self.assertTrue(any("session_end is not the last record" in p["why"] for p in aat.verify_chain(moved, keys=ks)["problems"]))
             # 3. deleting authorities: a foreign key in `keys` cannot tombstone a self-recorded record when agent_kid is pinned
@@ -1851,7 +1851,7 @@ class TestAAT04(unittest.TestCase):
             if mldsa.available():
                 kp = mldsa.MlDsaFileSigner.keygen(os.path.join(tmp, "pq.key")); signer = mldsa.MlDsaFileSigner(os.path.join(tmp, "pq.key"))
                 pkid = aat.mldsa65_thumbprint(base64.b64decode(kp["public_key_b64"]))
-                pq = next(iter(aat.from_omega(entries, "1.0", pq_signer=signer).values()))
+                pq = next(iter(aat.from_omega(entries, "1.0", pq_signer=signer, revision="04").values()))
                 short = json.loads(json.dumps(pq)); short[-1]["signature"] = short[-1]["signature"][:-8]
                 self.assertTrue(any("3309" in p["why"] or "not canonical" in p["why"] for p in aat.verify_chain(short, keys={pkid: kp["public_key_b64"]})["problems"]))
             # 6. hostile verifier-side inputs are verdicts
@@ -1889,7 +1889,7 @@ class TestAAT04(unittest.TestCase):
             return out
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privR, recording_component="urn:recorder:R", close=True).values()))
+            ind = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privR, recording_component="urn:recorder:R", close=True, revision="04").values()))
             v = aat.verify_chain(ind, keys=ks, agent_kid=kidA, tombstone_kids=[kidD]); self.assertTrue(v["ok"], v["problems"])
             self.assertTrue(any("recorder key not pinned" in w["why"] for w in v["warnings"]))
             self.assertFalse(any("recorder key not pinned" in w["why"] for w in aat.verify_chain(ind, keys=ks, agent_kid=kidA, recorder_kid=kidR)["warnings"]))
@@ -1909,7 +1909,7 @@ class TestAAT04(unittest.TestCase):
             v = aat.verify_chain(bad, keys=ks, agent_kid=kidA, recorder_kid=kidR); self.assertFalse(v["ok"])
             v = aat.verify_chain(ind, keys=ks, tombstone_kids=5); self.assertTrue(any("tombstone_kids" in p["why"] for p in v["problems"]))
             # -03 fallback: the fallback key is judged by its thumbprint (agent_kid pin holds; deleting authority holds)
-            byB = next(iter(aat.from_omega(entries, "1.0").values()))            # no close: the close's session_hash would not survive re-signing
+            byB = next(iter(aat.from_omega(entries, "1.0", revision="04").values()))            # no close: the close's session_hash would not survive re-signing
             legacy = []
             for r in byB:
                 body = dict(r)
@@ -1920,10 +1920,10 @@ class TestAAT04(unittest.TestCase):
             self.assertTrue(aat.verify_chain(legacy, pubkey_pem=pubD, allow_legacy_03=True)["ok"])
             self.assertTrue(any("6.3 step 3a" in p["why"] for p in aat.verify_chain(legacy, pubkey_pem=pubD, agent_kid=kidA, allow_legacy_03=True)["problems"]))
             # a tombstoned session close is refused; parent_call_id must resolve
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privA, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privA, close=True, revision="04").values()))
             tc = json.loads(json.dumps(es)); tc[-1] = _forge_tombstone(aat, tc[-1], privA)
             self.assertTrue(any("tombstone of a lifecycle record" in p["why"] for p in aat.verify_chain(tc, keys=ks, agent_kid=kidA)["problems"]))
-            plain = next(iter(aat.from_omega(entries, "1.0").values()))
+            plain = next(iter(aat.from_omega(entries, "1.0", revision="04").values()))
             resp = json.loads(json.dumps(plain)); resp[-1].update({"action_type": "tool_response", "record_phase": "post_execution",
                                                                    "action_detail": {"tool_name": "t", "response_hash": "0" * 64, "parent_call_id": aat._uuid4_from("nope")}})
             self.assertTrue(any("parent_call_id" in p["why"] for p in aat.verify_chain(resp)["problems"]))
@@ -1944,7 +1944,7 @@ class TestAAT04(unittest.TestCase):
         ks = {kidA: pubA, kidD: pubD}
         with tempfile.TemporaryDirectory() as tmp:
             entries = self._log(tmp)
-            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privA, close=True).values()))
+            es = next(iter(aat.from_omega(entries, "1.0", private_key_pem=privA, close=True, revision="04").values()))
             # tombstone the close, append a wire_transfer and a new close, all signed by the agent: refused
             re = json.loads(json.dumps(es)); re[-1] = _forge_tombstone(aat, re[-1], privA)       # deleter writes original_event: "pause"
             extra = {k: v for k, v in es[1].items() if k not in ("signature", "sig_alg", "signer_kid")}
@@ -1985,7 +1985,7 @@ class TestAAT04(unittest.TestCase):
             v = aat.verify_chain(es, keys=ks, require_signatures=True)
             self.assertTrue(v["ok"], v["problems"]); self.assertTrue(any("agent key not pinned" in w["why"] for w in v["warnings"]))
             # §13 typed values
-            plain = next(iter(aat.from_omega(entries, "1.0").values()))
+            plain = next(iter(aat.from_omega(entries, "1.0", revision="04").values()))
             d = json.loads(json.dumps(plain)); d[-1]["reproducibility_class"] = "reproducible"
             d[-1].update({k: "sha256:" + "1" * 64 for k in aat.CLOSURE_DIGESTS}); d[-1]["content_fingerprint"] = "2" * 64
             d[-1]["inference_config"] = {"temperature": "high", "top_k": 1, "top_p": 1, "seed": None, "max_tokens": 10}
