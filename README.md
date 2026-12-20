@@ -549,8 +549,10 @@ commit. **Changes for callers:** `from_omega` writes the -12 form and raises wit
 that is not a Semantic Version, and at L2 and above without `recording_component` (each refusal names the way back:
 pass `revision="04"` for the form of 0.8.0–0.16.0, byte for byte the same); `from_jsonl` refuses an empty line inside a file and more than one
 final line end; the CSV `action_detail` is JCS, so characters above U+007F are written as themselves, and `aat csv`
-writes the CSV in UTF-8 whatever the encoding of stdout, rows ending in CR LF on every system (through stdout's
-text layer, cp1252 on a redirected Windows stdout could not write it: exit 74).
+writes the CSV in UTF-8 whatever the encoding of stdout, rows ending in CR LF on every system (0.16.0 wrote it
+through stdout's text layer: on Windows in the encoding of stdout, cp1252 when redirected, and each row ending in
+CR CR LF — derived from its code with the line end of Windows, not run on Windows); a lone surrogate in the chain
+(an escape from U+D800 to U+DFFF, not UTF-8) is exit 2 with the JSON error.
 
 ### 0.16.0 — security: a TSA chain or a token signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (18 December 2026)
 
