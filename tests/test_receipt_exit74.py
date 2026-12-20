@@ -520,7 +520,9 @@ class TestPython(_PackCLI):
         """The receipt's bytes are the ones Python's own stdout text layer writes for the same text, in five encodings (a
         byte order mark included or not as that layer decides) and one error handler, to a new file, appended to a file
         and to a pipe, buffered and unbuffered. The reference is a second process writing the same text with
-        sys.stdout.write."""
+        sys.stdout.write. The receipt is the verdict of `aat verify`: the CSV of `aat csv` is UTF-8 whatever stdout is
+        (20/12/2026, test_csv_is_utf8_whatever_stdout)."""
+        import io
         from omega_evidence import agent
         from omega_evidence.interop import aat
         d = tempfile.mkdtemp(dir=FX["dir"])
@@ -530,9 +532,15 @@ class TestPython(_PackCLI):
         with open(ch, "w", encoding="utf-8") as f:
             f.write(aat.to_jsonl(next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))))
         text_path = os.path.join(d, "text")
+        saved, sys.stdout = sys.stdout, io.StringIO()
+        try:
+            self.assertEqual(aat.main(["verify", ch]), 0)
+            text = sys.stdout.getvalue()
+        finally:
+            sys.stdout = saved
         with open(text_path, "w", encoding="utf-8", newline="") as f:
-            f.write(aat.to_csv(aat.from_jsonl(open(ch, encoding="utf-8").read())))
-        cli = [sys.executable, "-m", "omega_evidence.interop.aat", "csv", ch]
+            f.write(text)
+        cli = [sys.executable, "-m", "omega_evidence.interop.aat", "verify", ch]
         ref = [sys.executable, "-c", "import sys; sys.stdout.write(open(sys.argv[1], encoding='utf-8', newline='').read())", text_path]
 
         def out_of(argv, enc, dest, env):
@@ -546,18 +554,34 @@ class TestPython(_PackCLI):
                 subprocess.run(argv, env=e, stdout=f, cwd=ROOT, timeout=120)
             with open(o, "rb") as f:
                 return f.read()
-        # action_detail is written as JCS (draft -05 section 10.4): its "\u2192" is now the character itself, which
-        # strict latin-1 cannot write. That is a receipt not written (74, nothing on stdout), never a shorter one
-        r = subprocess.run(cli, env=dict(os.environ, PYTHONIOENCODING="latin-1"), capture_output=True, cwd=ROOT, timeout=120)
-        self.assertEqual((r.returncode, r.stdout), (EX_IOERR, b""))
-        self.assertIn(b"receipt not written", r.stderr)
-        self.assertIn("\u2192", open(text_path, encoding="utf-8").read())
         for enc in ("utf-8", "utf-16", "utf-32", "utf-8-sig", "latin-1:backslashreplace", "ascii:backslashreplace"):
             for dest in ("file", "append", "pipe"):
                 for env in self.BUFFERINGS:
                     a, b = out_of(cli, enc, dest, env), out_of(ref, enc, dest, env)
                     self.assertGreater(len(b), 10)
                     self.assertEqual(a, b, f"{enc} {dest} {env}")
+
+    def test_text_stdout_cannot_encode(self):   # the ValueError branch: a receipt not written, never a shorter one
+        import io
+        from omega_evidence import verifier
+        class Kept(io.BytesIO):   # the failed receipt points stdout at the null device: what reached it is kept at close
+            kept = None
+
+            def close(self):
+                if not self.closed:
+                    self.kept = self.getvalue()
+                super().close()
+        raw = Kept()
+        saved, saved_err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = io.TextIOWrapper(raw, encoding="ascii"), io.StringIO()
+        try:
+            ok = verifier.write_receipt("ok \u2192\n")
+            err = sys.stderr.getvalue()
+        finally:
+            sys.stdout, sys.stderr = saved, saved_err
+        self.assertFalse(ok)
+        self.assertEqual(raw.getvalue() if not raw.closed else raw.kept, b"")
+        self.assertIn("receipt not written:", err)
 
     def test_in_process_streams(self):
         """main() in process with sys.stdout replaced: a StringIO (no bytes below it), a TextIOWrapper over io.BytesIO
@@ -660,7 +684,7 @@ class TestPythonAAT(_Base):
     def test_verify_unreadable_epochs(self):
         self.check_cli(self.AAT + ["verify", FX["chain"], "--epochs", FX["missing"]], 2, "aat verify --epochs")
 
-    def test_csv_stdout_cannot_encode(self):   # ValueError branch: stdout in ASCII, a non-ASCII agent id in the CSV
+    def test_csv_is_utf8_whatever_stdout(self):   # 20/12/2026: Windows' cp1252 could not write it (exit 74), CR LF became CR CR LF
         from omega_evidence import agent
         from omega_evidence.interop import aat
         d = tempfile.mkdtemp(dir=FX["dir"])
@@ -669,11 +693,15 @@ class TestPythonAAT(_Base):
         ch = os.path.join(d, "c.jsonl")
         with open(ch, "w", encoding="utf-8") as f:
             f.write(aat.to_jsonl(next(iter(aat.from_omega(list(log._ledger.entries()), "1.0", close=True, revision="04").values()))))
-        p = subprocess.run(self.AAT + ["csv", ch], capture_output=True, cwd=ROOT, timeout=120, env=dict(os.environ, PYTHONIOENCODING="ascii"))
-        err = p.stderr.decode("utf-8", "replace")
-        self.assertEqual(p.returncode, EX_IOERR, err[-400:])
-        self.assertIn("receipt not written:", err)
-        self.assertNotIn("Traceback", err)
+        with open(ch, encoding="utf-8") as f:
+            want = aat.to_csv([json.loads(x) for x in f.read().splitlines() if x]).encode("utf-8")
+        self.assertIn("\u00f6".encode("utf-8"), want)
+        self.assertIn("\u2192".encode("utf-8"), want)   # record_phase_basis, in the JCS of action_detail
+        for enc in ("ascii", "cp1252", "utf-8"):
+            p = subprocess.run(self.AAT + ["csv", ch], capture_output=True, cwd=ROOT, timeout=120, env=dict(os.environ, PYTHONIOENCODING=enc))
+            self.assertEqual(p.returncode, 0, (enc, p.stderr.decode("utf-8", "replace")[-400:]))
+            self.assertEqual(p.stdout, want, enc)
+            self.assertNotIn(b"\r\r\n", p.stdout, enc)
 
     def test_unbuffered_short_write(self):
         for args, code in ((["verify", FX["chain"]], 0), (["verify", FX["chain_bad"]], 1), (["verify", FX["missing"]], 2),

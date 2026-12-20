@@ -733,13 +733,14 @@ def _wait_writable(buf) -> None:
         raise OSError(f"stdout is non-blocking and cannot be waited for: {e}")
 
 
-def _write_all(text: str) -> None:
+def _write_all(text: str, utf8: bool = False) -> None:
     """Write the whole text to stdout and flush it; raise OSError when it did not all get there. The bytes go to
     `sys.stdout.buffer` in a loop that checks the count: with -u or PYTHONUNBUFFERED that is a raw FileIO whose write() can
     take part of the data (a file size limit, a disk nearly full) and return the count without raising, or return None (a
     full non-blocking pipe) — the text layer above dropped the rest in silence, so the first version of this fix (5520cd8)
     exited with the verdict's code and a cut receipt (13/10/2026). A non-blocking stdout that is full is waited for, never
-    given up on."""
+    given up on. With `utf8`, the bytes are text.encode("utf-8") as they are — no line ends translated, no byte
+    order mark —, whatever the encoding of stdout (the CSV of the Agent Audit Trail, 20/12/2026)."""
     out = sys.stdout
     if out is None:
         raise OSError("stdout is closed")
@@ -757,7 +758,7 @@ def _write_all(text: str) -> None:
             out.write(text)
             out.flush()
             return
-        data = memoryview(_text_layer_bytes(out, buf, text))
+        data = memoryview(text.encode("utf-8") if utf8 else _text_layer_bytes(out, buf, text))
         while data:
             try:
                 n = buf.write(data)
@@ -781,16 +782,16 @@ def _write_all(text: str) -> None:
         raise OSError(str(e))
 
 
-def write_receipt(text: str) -> bool:
+def write_receipt(text: str, utf8: bool = False) -> bool:
     """Write `text` to stdout and flush it. True only when the whole text was handed to the operating system.
     On a failed write — stdout full (ENOSPC), its reader gone (EPIPE), stdout closed (EBADF, or `sys.stdout` None when
     the process started with fd 1 closed), a file that took only part of it (a short write, then EFBIG or ENOSPC) — the
     descriptor behind stdout is pointed at the null device, one line `receipt not written: <reason>` goes to stderr (if
     stderr fails too, nothing is raised) and the caller exits EX_IOERR (74), never the verdict's code (12/10/2026: with
     stdout full or its reader gone 0.11.2 exited 120, or 1 with a traceback when the receipt was larger than the stream's
-    buffer; with stdout closed it exited 0 / 1 in silence — the receipt lost every time)."""
+    buffer; with stdout closed it exited 0 / 1 in silence — the receipt lost every time). `utf8`: see _write_all."""
     try:
-        _write_all(text)
+        _write_all(text, utf8)
         return True
     except OSError as e:
         if sys.stdout is not None:

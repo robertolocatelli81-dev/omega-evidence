@@ -2368,7 +2368,9 @@ def _text_of(data: bytes) -> str:
 def main(argv: Optional[List[str]] = None) -> int:
     """`python -m omega_evidence.interop.aat verify <chain.jsonl> [--key kid=file ...] [--pubkey pem] [--agent-kid KID]
     [--require-signatures] [--epochs anchors.json] [--tsa-ca pem]` prints the verdict as JSON (exit 0 only when ok);
-    `... csv <chain.jsonl>` prints the §10.3 CSV. Whatever was computed, an output not written whole (stdout full, closed,
+    `... csv <chain.jsonl>` prints the §10.3 CSV, in UTF-8 whatever the encoding of stdout, rows ending in CR LF on
+    every system (until the -12 port its text went through stdout's encoding: on Windows cp1252 could not write the
+    JCS of action_detail, exit 74, and each CR LF became CR CR LF). Whatever was computed, an output not written whole (stdout full, closed,
     or its reader gone) is exit 74 with one `receipt not written: <reason>` line on stderr (0.11.3). With `--tsa-ca`, an
     RFC 3161 check that cannot be run here (openssl not started, no answer within the timeout, no temporary file) is
     exit 74 with one `receipt not written: cannot run openssl here: <reason>` line (`receipt not written: cannot write a
@@ -2387,8 +2389,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         _say(f"receipt not written: {ex}\n")
         return EX_IOERR
 
-    def emit(text: str, code: int) -> int:
-        return code if write_receipt(text) else EX_IOERR
+    def emit(text: str, code: int, utf8: bool = False) -> int:
+        return code if write_receipt(text, utf8) else EX_IOERR
     p = CliParser(prog="omega-evidence-aat")
     sub = p.add_subparsers(dest="cmd", required=True)
     v = sub.add_parser("verify", help=f"verify an AAT chain offline, by one revision of the draft (-{AAT_REVISIONS[0]} ... -{AAT_REVISION})")
@@ -2418,7 +2420,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError, UnicodeDecodeError) as ex:
         return emit(json.dumps({"ok": False, "error": f"{type(ex).__name__}: {ex}"}) + "\n", 2)
     if a.cmd == "csv":
-        return emit(to_csv(records), 0)
+        return emit(to_csv(records), 0, utf8=True)   # JCS (§10.3) is UTF-8 and RFC 4180 ends rows in CRLF: bytes as they are
     try:
         keys = dict(_load_key_arg(k) for k in a.key)
         pub = None
