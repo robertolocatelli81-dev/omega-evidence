@@ -548,7 +548,9 @@ of the draft's author (fetched, not included; see NOTICE). `SOURCES.json` pins t
 commit. **Changes for callers:** `from_omega` writes the -12 form and raises without `principal`, with an `agent_version`
 that is not a Semantic Version, and at L2 and above without `recording_component` (each refusal names the way back:
 pass `revision="04"` for the form of 0.8.0–0.16.0, byte for byte the same); `from_jsonl` refuses an empty line inside a file and more than one
-final line end; the CSV `action_detail` is JCS, so characters above U+007F are written as themselves.
+final line end; the CSV `action_detail` is JCS, so characters above U+007F are written as themselves, and `aat csv`
+writes the CSV in UTF-8 whatever the encoding of stdout, rows ending in CR LF on every system (through stdout's
+text layer, cp1252 on a redirected Windows stdout could not write it: exit 74).
 
 ### 0.16.0 — security: a TSA chain or a token signed with MD5 or SHA-1; the issuer key of an SD-JWT VC from `x5c` (18 December 2026)
 
