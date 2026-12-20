@@ -742,7 +742,9 @@ class TestPythonAAT(_Base):
                 f.write("".join(json.dumps(r) + "\n" for r in bad))
             p = subprocess.run(self.AAT + ["csv", ch], capture_output=True, cwd=ROOT, timeout=120)
             self.assertEqual(p.returncode, 2, (where, p.stderr[-300:]))
-            self.assertIn("surrogate", json.loads(p.stdout)["error"], where)
+            got = json.loads(p.stdout)
+            self.assertIs(got["ok"], False, where)
+            self.assertIn("surrogate", got["error"], where)
             self.assertEqual(p.stderr, b"", where)
 
     def test_unbuffered_short_write(self):
