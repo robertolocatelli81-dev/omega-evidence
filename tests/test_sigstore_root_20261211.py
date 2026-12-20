@@ -933,10 +933,10 @@ class Entry(Base):
         e["inclusionProof"].update(logIndex="0", treeSize="1")
         with self.assertRaisesRegex(S._Bad, "more hashes than the tree has levels"):
             S._check_proof(e, logs)
-        for hashes, why in (("x", "not a list"), ({}, "not a list"), ([b64(b"0" * 32)] * 64, "at most 63"), ([b64(b"0" * 31)] * 3,
+        for bad, why in (("x", "not a list"), ({}, "not a list"), ([b64(b"0" * 32)] * 64, "at most 63"), ([b64(b"0" * 31)] * 3,
                             "not 32 bytes"), ([5], "not base64")):
             b = self.m.bundle()
-            b["verificationMaterial"]["tlogEntries"][0]["inclusionProof"]["hashes"] = hashes
+            b["verificationMaterial"]["tlogEntries"][0]["inclusionProof"]["hashes"] = bad
             self.refused(why, {PROOF: False}, b)
 
     def test_tree_hash(self):
