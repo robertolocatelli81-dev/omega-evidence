@@ -2420,7 +2420,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, ValueError, UnicodeDecodeError) as ex:
         return emit(json.dumps({"ok": False, "error": f"{type(ex).__name__}: {ex}"}) + "\n", 2)
     if a.cmd == "csv":
-        return emit(to_csv(records), 0, utf8=True)   # JCS (§10.3) is UTF-8 and RFC 4180 ends rows in CRLF: bytes as they are
+        try:   # a lone surrogate (a "\ud800" escape in the chain) is not UTF-8 (§3.3, RFC 8785): the input's fault, exit 2
+            text = to_csv(records)
+            text.encode("utf-8")
+        except ValueError as ex:
+            return emit(json.dumps({"ok": False, "error": f"{type(ex).__name__}: {ex}"}) + "\n", 2)
+        return emit(text, 0, utf8=True)   # JCS (§10.3) is UTF-8 and RFC 4180 ends rows in CRLF: bytes as they are
     try:
         keys = dict(_load_key_arg(k) for k in a.key)
         pub = None

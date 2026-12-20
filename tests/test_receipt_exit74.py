@@ -725,6 +725,26 @@ class TestPythonAAT(_Base):
         self.assertEqual(got["csv"], want)
         self.assertIn(b"\r\n", got["verify"])   # control: the patched line end reaches the text layer's bytes
 
+    def test_csv_of_a_lone_surrogate_is_an_input_error(self):
+        """A "\\udc80" escape in action_detail or in a column: exit 2 with the JSON error, nothing of the CSV (fails on
+        dafa86e: a traceback and exit 1 for action_detail, exit 74 "receipt not written" for a column)."""
+        d = tempfile.mkdtemp(dir=FX["dir"])
+        with open(FX["chain"], encoding="utf-8") as f:
+            recs = [json.loads(x) for x in f.read().splitlines() if x]
+        for where in ("action_detail", "agent_id"):
+            bad = [dict(r) for r in recs]
+            if where == "action_detail":
+                bad[0]["action_detail"] = dict(bad[0]["action_detail"], x="\udc80")
+            else:
+                bad[0]["agent_id"] += "\udc80"
+            ch = os.path.join(d, where + ".jsonl")
+            with open(ch, "w", encoding="ascii") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in bad))
+            p = subprocess.run(self.AAT + ["csv", ch], capture_output=True, cwd=ROOT, timeout=120)
+            self.assertEqual(p.returncode, 2, (where, p.stderr[-300:]))
+            self.assertIn("surrogate", json.loads(p.stdout)["error"], where)
+            self.assertEqual(p.stderr, b"", where)
+
     def test_unbuffered_short_write(self):
         for args, code in ((["verify", FX["chain"]], 0), (["verify", FX["chain_bad"]], 1), (["verify", FX["missing"]], 2),
                            (["csv", FX["chain"]], 0)):
