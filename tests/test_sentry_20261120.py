@@ -188,7 +188,7 @@ class TestAatCliReadsBoundedRegularFiles(unittest.TestCase):
             real = ledger.read_input
             for limit, want in ((size, 0), (size - 1, 2)):
                 with mock.patch.object(aat, "read_input", lambda p, limit=limit: real(p, limit)), \
-                        mock.patch("omega_evidence.verifier.write_receipt", lambda text: True):
+                        mock.patch("omega_evidence.verifier.write_receipt", lambda text, utf8=False: True):
                     self.assertEqual(aat.main(["csv", chain]), want, limit)
             self.assertEqual(ledger.MAX_INPUT_BYTES, 64 * 1024 * 1024)
 

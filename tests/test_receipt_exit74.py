@@ -703,6 +703,28 @@ class TestPythonAAT(_Base):
             self.assertEqual(p.stdout, want, enc)
             self.assertNotIn(b"\r\r\n", p.stdout, enc)
 
+    def test_csv_line_ends_where_the_text_layer_translates(self):
+        """The CR LF case on every system: os.linesep "\\r\\n" as on Windows, where the text layer turned each CR LF of
+        the CSV into CR CR LF (fails on 21da6ab: 4 bytes more, one per row); `aat verify` still goes through that layer."""
+        import io
+        from unittest import mock
+        from omega_evidence.interop import aat
+        with open(FX["chain"], encoding="utf-8") as f:
+            want = aat.to_csv(aat.from_jsonl(f.read())).encode("utf-8")
+        got = {}
+        for cmd in ("csv", "verify"):
+            raw, saved = io.BytesIO(), sys.stdout
+            sys.stdout = io.TextIOWrapper(raw, encoding="utf-8")
+            try:
+                with mock.patch.object(os, "linesep", "\r\n"):
+                    aat.main([cmd, FX["chain"]])
+                sys.stdout.flush()
+                got[cmd] = raw.getvalue()
+            finally:
+                sys.stdout = saved
+        self.assertEqual(got["csv"], want)
+        self.assertIn(b"\r\n", got["verify"])   # control: the patched line end reaches the text layer's bytes
+
     def test_unbuffered_short_write(self):
         for args, code in ((["verify", FX["chain"]], 0), (["verify", FX["chain_bad"]], 1), (["verify", FX["missing"]], 2),
                            (["csv", FX["chain"]], 0)):
