@@ -372,12 +372,7 @@ public class OeVerify {
         if (R == null) return "r_not_decodable";
         return edNeutral(edMul(java.math.BigInteger.valueOf(8), R)) ? "small_order_r" : null;
     }
-    static final Map<String, String> ED_KEY_CACHE = new HashMap<>();
-    static boolean weakEd25519(byte[] pk, byte[] sig) {
-        StringBuilder h = new StringBuilder(); for (byte b : pk) h.append(String.format("%02x", b & 0xff));
-        if (!ED_KEY_CACHE.containsKey(h.toString())) ED_KEY_CACHE.put(h.toString(), edKeyProblem(pk));
-        return ED_KEY_CACHE.get(h.toString()) != null || edRProblem(sig) != null;
-    }
+    static boolean weakEd25519(byte[] pk, byte[] sig) { return edKeyProblem(pk) != null || edRProblem(sig) != null; }   // no answer kept: one producer signature per pack
     static boolean edVerify(byte[] pk, byte[] msg, byte[] sig) { if (weakEd25519(pk, sig)) return false; try { Signature v = Signature.getInstance("Ed25519"); v.initVerify(key("Ed25519", ED_SPKI, pk)); v.update(msg); return v.verify(sig); } catch (Exception e) { return false; } }
     static Boolean mldsaSupported() { try { Signature.getInstance("ML-DSA-65"); return true; } catch (Exception e) { return false; } }
     static boolean mldsaVerify(byte[] pk, byte[] msg, byte[] sig) { try { Signature v = Signature.getInstance("ML-DSA-65"); v.initVerify(key("ML-DSA", MLDSA65_SPKI, pk)); v.update(msg); return v.verify(sig); } catch (Exception e) { return false; } }

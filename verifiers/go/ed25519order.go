@@ -3,7 +3,7 @@
 // its AGPL original; the same checks as ed25519_order of omega-nucleo-comune 0.7.0 (omega_evidence/_nucleo/).
 package oeverify
 
-// Ed25519 points of small and mixed order (0.21.0). crypto/ed25519 implements RFC 8032 5.1.7 with the cofactorless
+// Ed25519 points of small and mixed order (cryptovalid-opencore 0.21.0). crypto/ed25519 implements RFC 8032 5.1.7 with the cofactorless
 // equation and accepts a public key or an R of small order, a public key of mixed order, and a public key whose x is 0
 // with the sign bit set: measured 14/10/2026 on the 12 classes of novifinancial/ed25519-speccheck rebuilt on ledger
 // entries (classes 0-3, 10, 11 verified). The x402 acceptance checker refuses all 12 (b37e471, sentences 4 and 9);
@@ -12,7 +12,7 @@ package oeverify
 //     order ([8]A is not the neutral point) and lies in the subgroup of order L ([L]A is the neutral point);
 //   - R decodes the same way and is not of small order. R of mixed order needs no check here: with A in the subgroup,
 //     S*B = R + k*A puts R in it too, so the cofactorless equation the library checks refuses such an R.
-// The key check is one scalar multiplication per distinct key (cached by the caller); the R check is three doublings.
+// The key check is one scalar multiplication by L (not kept here: one producer signature per pack); the R check is three doublings.
 // math/big: not constant time (public values only).
 
 import "math/big"

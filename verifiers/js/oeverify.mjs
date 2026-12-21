@@ -520,12 +520,7 @@ function ed25519RProblem(sig) {
   if (R === null) return "r_not_decodable";
   return edNeutral(edMulPt(8n, R)) ? "small_order_r" : null;
 }
-const ED_KEY_CACHE = new Map();
-function weakEd25519(pk, sig) {
-  const hx = pk.toString("hex");
-  if (!ED_KEY_CACHE.has(hx)) ED_KEY_CACHE.set(hx, ed25519KeyProblem(pk));
-  return ED_KEY_CACHE.get(hx) !== null || ed25519RProblem(sig) !== null;
-}
+const weakEd25519 = (pk, sig) => ed25519KeyProblem(pk) !== null || ed25519RProblem(sig) !== null;   // no answer kept: one producer signature per pack, and verifyPack is exported (a Map would grow with every key)
 const MLDSA65_SPKI_PREFIX = Buffer.from("308207b2300b0609608648016503040312038207a100", "hex");   // SEQ{ SEQ{OID 2.16.840.1.101.3.4.3.18}, BIT STRING(0x00||1952 bytes) }
 function mldsa65Verify(pk, msg, sig) {
   // returns true/false, or null when this Node/OpenSSL cannot load ML-DSA keys (feature-detected, never guessed)

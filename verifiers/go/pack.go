@@ -43,16 +43,10 @@ const InjectEnv = "OEVERIFY_INJECT_INTERNAL_ERROR"
 // reports an unreadable file.
 // weakEd25519 (0.17.0): a key that does not decode, of small or mixed order, or an R that does not decode or is of small
 // order (ed25519order.go). With the identity key R=identity, S=0 verifies on every message and crypto/ed25519 accepts it
-// (measured 25/09/2026); the fixed list of 10 keys it replaces is a subset. One [L]A per distinct key.
-var edKeyCache = map[string]string{}
-
+// (measured 25/09/2026); the fixed list of 10 keys it replaces is a subset. No answer is kept between calls: a pack has
+// one producer signature, and VerifyPack is called from several goroutines (a map written there ends the process).
 func weakEd25519(pk, sig []byte) bool {
-	kp, seen := edKeyCache[string(pk)]
-	if !seen {
-		kp = Ed25519KeyProblem(pk)
-		edKeyCache[string(pk)] = kp
-	}
-	return kp != "" || Ed25519RProblem(sig) != ""
+	return Ed25519KeyProblem(pk) != "" || Ed25519RProblem(sig) != ""
 }
 
 // supportedSigAlgs: the classical producer-signature algorithms of the four verifiers, canonical names (Ed25519 only).

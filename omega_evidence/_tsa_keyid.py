@@ -156,8 +156,8 @@ def status_granted(tsr: bytes) -> bool:
 
 
 # 0.17.0: the rule of the token's own signature is rule 5 of the common core (omega-nucleo-comune 0.7.0, _nucleo/openssl.py),
-# not a copy written here: the same closed list (SHA-2, SHA-3), the same verdict on 252 000 replies (42 built ones and
-# 6 000 changed bytes of each, compared on 21/12/2026). Its reasons are worded as the core words them: without the
+# not a copy written here: the same closed list (SHA-2, SHA-3), the same verdict as 0.16.0's code on every reply compared on 21/12/2026
+# (README, 0.17.0: built replies, replies of openssl, and changed bytes of each). Its reasons are worded as the core words them: without the
 # suffix ": not taken since 0.16.0"; a token with no SignerInfo, and some replies 0.16.0 called a SignerInfo not read,
 # now "the token's SignerInfo is not read" and "the reply is not read".
 WEAK_DIGESTS = _nucleo_openssl.WEAK_DIGESTS

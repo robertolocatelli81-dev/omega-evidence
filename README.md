@@ -553,19 +553,27 @@ very function registered) the layer is reported present-but-unverifiable (never 
   cofactorless verify accepts a key of mixed order (with A + T, T of small order: 2, 4 or 8, the holder of A signs for it
   whenever the order of T divides the hash) and R = identity with S = k·a; neither is a forgery without the secret, but
   one secret then signs under eight keys (A + T for each T of small order). RFC 8032 §5.1.7 step 1 already refuses a key
-  or an R that does not decode; OpenSSL reads some of them anyway (y >= p, x = 0 with the sign bit set). Up to 0.16.0 the four verifiers refused only a fixed list of 10 keys (the small-order ones and
+  or an R that does not decode; OpenSSL reads some such keys anyway (y >= p, x = 0 with the sign bit set), and no such R. Up to 0.16.0 the four verifiers refused only a fixed list of 10 keys (the small-order ones and
   the two with x = 0 and the sign bit set) and y >= p, a subset. The Python check is `ed25519_order` of the common core;
-  the Go, Java and JS ones are copied from cryptovalid-opencore (NOTICE). `tests/test_ed25519_order_20261221.py`: 10 tests,
-  eight in the four verifiers (the CI job independent-verifiers requires all four; each case first checks that OpenSSL
-  accepts the signature) and two in Python only (several keys in one process; the answers kept for at most 4096 keys,
-  since a library may be called by a process that lives long); with the four files of 0.16.0, 5 of the 10 fail; 17 mutants of the new
-  lines (Python, Go, Java, JavaScript) all fail the tests.
+  the Go, Java and JS ones are copied from cryptovalid-opencore (NOTICE). `tests/test_ed25519_order_20261221.py`: 11 tests,
+  nine in the four verifiers (the CI job independent-verifiers requires all four; each case first checks that the Ed25519
+  library in use accepts the signature: OpenSSL, or the pure-Python backend where `cryptography` is not installed, which
+  accepts the same ones but the keys that do not decode; honest keys and R of both square roots and both signs of x pass)
+  and two in Python only (several keys in one process; the answers kept for at most 4096 keys, since a library may be
+  called by a process that lives long). Go, Java and JavaScript keep no answer between calls: `VerifyPack` of the Go
+  package may be called from several goroutines (`verifiers/go/ed25519order_test.go`, run by the CI under the race
+  detector). With the four files of 0.16.0, 5 of the 11 fail. Of 63 mutants of the new lines (Python, Go, Java,
+  JavaScript) 49 fail the tests; the other 14 change no verdict on 9 440 keys and signatures compared in the four
+  languages (they drop the check on an encoding that the library refuses by itself, or the sign of x, which does not
+  change the order of a point). `signing.WEAK_ED25519_KEYS`, the list, is gone: **a change for callers that imported it**
+  (`signing.weak_ed25519_key(key)` stays).
 - **The common core.** `omega_evidence/_nucleo/` is omega-nucleo-comune 0.7.0 (commit c4f8a55), copied unmodified by its
   `nucleo_sync.py`; the CI checks it against the signed tag. New on it: `preservation.renewal_calendar(record, year)`, by which year the last
   time-stamp of an evidence record must be renewed, from the prototype of 18 December 2026 (above, `preservation`;
   `tests/test_renewal_calendar_20261218.py`, 7 tests, and the test (3) of `tests/test_nemesis_aat12_20261219.py`). The rule on the TSA token's own signature (0.16.0) is now the
-  core's rule 5 (`weak_token_signature`), not a copy written here: the same verdict on 240 000 replies compared with
-  0.16.0's code (built replies and single changed bytes); its reasons are worded as the core words them: without the
+  core's rule 5 (`weak_token_signature`), not a copy written here: the same verdict as 0.16.0's code, which
+  `tests/test_tsa_rule_same_as_0160_20261221.py` keeps to compare (37 690 replies: 54 built ones and every single
+  changed, removed or added byte of each; a rule that lets SHA-1 through differs there); its reasons are worded as the core words them: without the
   suffix ": not taken since 0.16.0", and "the token's SignerInfo is not read" / "the reply is not read" where 0.16.0 said
   "the token has no SignerInfo" / "the token's SignerInfo is not read". **A change for callers that match on `reason`.**
 - **Agent Audit Trail: chains of draft -04 … -12, each judged by one revision.** `omega_evidence.interop.aat` follows

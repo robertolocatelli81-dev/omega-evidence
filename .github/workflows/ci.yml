@@ -272,9 +272,9 @@ jobs:
         with:
           distribution: "oracle"
           java-version: "27"   # ML-DSA-65 since JDK 24, Ed25519 since 15
-      - name: "Go verifier: vet, build"
+      - name: "Go verifier: vet, test (with the race detector), build"
         run: |
-          (cd verifiers/go && go vet ./... && go build -o "$RUNNER_TEMP/oeverify" ./cmd/oeverify)
+          (cd verifiers/go && go vet ./... && go test -race -count=1 ./... && go build -o "$RUNNER_TEMP/oeverify" ./cmd/oeverify)
       - name: "Java verifier: compile"
         run: javac -d "$RUNNER_TEMP/oej" verifiers/java/OeVerify.java
       - name: "Differential oracle: Python vs Go vs Java vs Node must agree on every pack case"

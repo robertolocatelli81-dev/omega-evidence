@@ -3,10 +3,12 @@
 """0.17.0: a producer signature that OpenSSL's cofactorless Ed25519 verify accepts is still a FAIL when the key is of mixed
 order, when R is of small order, or when the key is the identity (with an ordinary R), in the four verifiers: Python, and
 Node, Go and Java where they are found (OEVERIFY_GO / OEVERIFY_JAVA, else built here; with OE_REQUIRE_ALL_VERIFIERS=1,
-the CI job independent-verifiers, a missing one is a failure). Each case first checks that OpenSSL (the `cryptography`
-package) accepts the signature, so the refusal comes from the check; the must-pass twin is a key in the subgroup. Up to
-0.16.x the four verifiers passed the mixed-order key and the small-order R (their fixed list held 10 keys). Python only:
-several keys in one process, and the bound on the answers kept (a library is called by processes that live long)."""
+the CI job independent-verifiers, a missing one is a failure). Each case first checks that the Ed25519 library in use
+accepts the signature (OpenSSL through `cryptography`; without it the pure-Python backend, which accepts the same ones but
+the keys that do not decode), so the refusal comes from the check; the must-pass twins are keys in the subgroup, of both
+square roots and both signs of x, for the key and for R. Up to 0.16.x the four verifiers passed the mixed-order key and
+the small-order R (their fixed list held 10 keys). Python only: several keys in one process, and the bound on the
+answers kept (a library is called by processes that live long). Go, Java and JavaScript keep no answer."""
 import base64
 import hashlib
 import json
@@ -20,12 +22,12 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from omega_evidence import pack as P, signing, verifier  # noqa: E402
+from omega_evidence import _ed25519_pure, pack as P, signing, verifier  # noqa: E402
 from omega_evidence._nucleo import ed25519_order as o  # noqa: E402
 
 try:
     from cryptography.hazmat.primitives.asymmetric import ed25519
-except ImportError:   # the CI cells without cryptography: the OpenSSL positive control needs it
+except ImportError:   # the CI cells without cryptography: the positive control is the pure-Python backend, the one verify_signature uses there
     ed25519 = None
 
 L = 2 ** 252 + 27742317777372353535851937790883648493
@@ -70,7 +72,24 @@ def tearDownModule():
     shutil.rmtree(OTHERS.get("dir", ""), ignore_errors=True)
 
 
-@unittest.skipIf(ed25519 is None, "needs cryptography: the positive control is OpenSSL accepting each signature")
+def _library_accepts(pub, sig, msg):
+    if ed25519 is None:
+        return _ed25519_pure.verify(pub, msg, sig)
+    try:
+        ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(sig, msg)
+        return True
+    except Exception:
+        return False
+
+
+def _other_root(enc):
+    """True when decoding these 32 octets takes the second square root (RFC 8032 5.1.3 step 3, x multiplied by 2^((p-1)/4))."""
+    y = int.from_bytes(enc, "little") & ((1 << 255) - 1)
+    u, v = (y * y - 1) % o.p, (o.d * y * y + 1) % o.p
+    x = u * pow(v, 3, o.p) * pow(u * pow(v, 7, o.p), (o.p - 5) // 8, o.p) % o.p
+    return v * x * x % o.p != u
+
+
 class Ed25519Order(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -87,9 +106,9 @@ class Ed25519Order(unittest.TestCase):
         if os.environ.get("OE_REQUIRE_ALL_VERIFIERS") == "1":
             self.assertEqual(sorted(k for k in OTHERS if k != "dir"), ["go", "java", "node"])
 
-    def _statuses(self, pub, make_sig):
+    def _statuses(self, pub, make_sig, library_accepts=True):
         """A signed pack whose sidecar carries `pub` and the signature make_sig(message): the producer-signature status
-        of every verifier found, after checking that OpenSSL accepts the signature."""
+        of every verifier found, after checking that the Ed25519 library in use accepts the signature."""
         self.__class__.n += 1
         p = os.path.join(self.d, f"p{self.n}.json")
         P.write_pack(p, P.build_pack("demo", {"claim": "anything"}, "Proves integrity; does NOT prove the claim."))
@@ -99,12 +118,7 @@ class Ed25519Order(unittest.TestCase):
             sd = json.load(f)
         msg = sd["signed_pack_sha3"].encode("utf-8")
         sig = make_sig(msg)
-        try:
-            ed25519.Ed25519PublicKey.from_public_bytes(pub).verify(sig, msg)
-            openssl = True
-        except Exception:
-            openssl = False
-        self.assertTrue(openssl, "positive control: OpenSSL accepts the signature")
+        self.assertIs(_library_accepts(pub, sig, msg), library_accepts, "positive control: what the Ed25519 library says of the signature")
         sd["public_key_b64"] = base64.b64encode(pub).decode()
         sd["signature_b64"] = base64.b64encode(sig).decode()
         sd.pop("fingerprint", None)
@@ -124,6 +138,22 @@ class Ed25519Order(unittest.TestCase):
     def test_twin_a_key_in_the_subgroup_passes(self):
         self.assertIsNone(o.key_problem(self.A))
         self._expect(self._statuses(self.A, lambda m: _sign(self.a, self.A, m, r=12345)), "PASS")
+
+    def test_twins_of_both_square_roots_and_both_signs_pass(self):
+        # decoding takes one of two square roots and one of two signs of x, for the key and for R: a verifier that is
+        # wrong in one of them refuses honest signatures (half of them, for the square root)
+        seen, n = set(), 0
+        while len(seen) < 8:
+            n += 1
+            a, r = _h(b"oe twin scalar %d" % n) or 1, _h(b"oe twin nonce %d" % n) or 1
+            A, R = o.encode(o.scalar_mul(a, B)), o.encode(o.scalar_mul(r, B))
+            new = {("key", _other_root(A), A[31] >> 7), ("R", _other_root(R), R[31] >> 7)} - seen
+            if new:
+                seen |= new
+                with self.subTest(n=n, covers=sorted(new)):
+                    self.assertIsNone(o.key_problem(A))
+                    self._expect(self._statuses(A, lambda m: _sign(a, A, m, r=r)), "PASS")
+        self.assertEqual(seen, {(w, root, sign) for w in ("key", "R") for root in (False, True) for sign in (0, 1)})
 
     def test_mixed_order_key(self):
         A2 = o.encode(o.add(o.scalar_mul(self.a, B), T8))   # A + T: [k]T vanishes when 8 divides k
@@ -176,7 +206,8 @@ class Ed25519Order(unittest.TestCase):
                     return o.encode(o.scalar_mul(r, B)) + r.to_bytes(32, "little")   # [S]B = R + [k]A with [k]A neutral
                 self.assertEqual(o.key_problem(pub), "key_not_decodable")
                 self.assertTrue(signing.weak_ed25519_key(pub))
-                self._expect(self._statuses(pub, make), "FAIL")
+                # the pure-Python backend refuses these keys by itself (measured 21/12/2026); OpenSSL does not
+                self._expect(self._statuses(pub, make, library_accepts=ed25519 is not None), "FAIL")
 
     def test_each_point_of_small_order_as_the_key(self):
         # the eight points [i]T: with R = [r]B and S = r, [S]B = R + [k]A whenever the order of A divides k: no secret needed

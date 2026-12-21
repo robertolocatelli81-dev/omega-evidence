@@ -112,7 +112,8 @@ def _no_verdict(args: List[str], rc: int, out, err) -> Optional[str]:
     """0.16.0: why an openssl that ended with an exit code checked nothing, or None when it answered. Exit 0 is no acceptance
     without the words: LibreSSL 4.4.1 with OPENSSL_CONF on the configuration of OpenSSL 3 does nothing and exits 0 for
     every command (the rule "A check by openssl" of omega-nucleo-comune since 0.3.0). Written here, not taken from
-    _nucleo/openssl.py: this one also reads `cms -verify` and CR LF, which the core's run_openssl does not (21/12/2026)."""
+    _nucleo/openssl.py: this one also reads `cms -verify`, and `ts` with `-verify` at any place among the options, which the
+    core's run_openssl does not (21/12/2026; both read an answer that ends in CR LF)."""
     out, err = ((x.encode("utf-8", "replace") if isinstance(x, str) else x or b"").replace(b"\r\n", b"\n") for x in (out, err))
     if err.startswith(b"Error configuring OpenSSL"):
         return "it did not read its configuration"
