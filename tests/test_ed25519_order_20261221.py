@@ -13,7 +13,6 @@ import base64
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -50,22 +49,22 @@ def setUpModule():
     OTHERS["dir"] = d = tempfile.mkdtemp(prefix="oe-ed25519-")
     if shutil.which("node"):
         OTHERS["node"] = ["node", os.path.join(ROOT, "verifiers", "js", "oeverify.mjs")]
-    go = os.environ.get("OEVERIFY_GO")
-    if not go and shutil.which("go"):
-        b = os.path.join(d, "oeverify")
+    # as test_banchi_20261120: OEVERIFY_GO is one path, OEVERIFY_JAVA is split on spaces; never shlex (POSIX rules eat
+    # the backslashes of a Windows path)
+    if os.environ.get("OEVERIFY_GO"):
+        OTHERS["go"] = [os.environ["OEVERIFY_GO"]]
+    elif shutil.which("go"):
+        b = os.path.join(d, "oeverify.exe" if os.name == "nt" else "oeverify")
         if subprocess.run(["go", "build", "-o", b, "./cmd/oeverify"], cwd=os.path.join(ROOT, "verifiers", "go"),
                           capture_output=True).returncode == 0:
-            go = b
-    if go:
-        OTHERS["go"] = shlex.split(go)
-    java = os.environ.get("OEVERIFY_JAVA")
-    if not java and shutil.which("javac"):
+            OTHERS["go"] = [b]
+    if os.environ.get("OEVERIFY_JAVA"):
+        OTHERS["java"] = os.environ["OEVERIFY_JAVA"].split()
+    elif shutil.which("javac"):
         out = os.path.join(d, "oej")
         if subprocess.run(["javac", "-d", out, os.path.join(ROOT, "verifiers", "java", "OeVerify.java")],
                           capture_output=True).returncode == 0:
-            java = f"{os.path.join(os.path.dirname(os.path.realpath(shutil.which('javac'))), 'java')} -cp {out} OeVerify"
-    if java:
-        OTHERS["java"] = shlex.split(java)
+            OTHERS["java"] = [os.path.join(os.path.dirname(os.path.realpath(shutil.which("javac"))), "java"), "-cp", out, "OeVerify"]
 
 
 def tearDownModule():
