@@ -80,5 +80,10 @@ Third-party material included in this repository:
 
 Not third-party: tests/fixtures/rfc6962_cryptovalid_vectors.json is computed with
 cryptovalid-opencore, and omega_evidence/_tsa_keyid.py is ported from
-cryptovalid-opencore's cryptovalid_tsa.py; both are by the same author, who licenses
-these files here under Apache-2.0.
+cryptovalid-opencore's cryptovalid_tsa.py; the Ed25519 order checks of the Go, Java and
+JS verifiers (0.17.0) are copied from cryptovalid-opencore's verifiers (commit 1493494);
+all are by the same author, who licenses these files here under Apache-2.0.
+omega_evidence/_nucleo/ (0.17.0) is an unmodified copy of omega-nucleo-comune 0.7.0
+(commit c4f8a55, Apache-2.0, same author), made by its nucleo_sync.py; its LICENSE,
+NOTICE and NUCLEO_MANIFEST.json are in that directory. signing.py uses its
+ed25519_order, _tsa_keyid.py its weak_token_signature.

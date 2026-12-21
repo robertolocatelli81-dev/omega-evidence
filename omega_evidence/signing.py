@@ -30,6 +30,7 @@ belongs in an HSM/KMS — the in-memory identity here is for reference/testing.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import secrets
 from typing import Optional
@@ -87,29 +88,23 @@ class Identity:
         return base64.b64encode(_seed_sign(self._seed, message)).decode()
 
 
-# Ed25519 public keys of small order: with the identity key R=identity, S=0 is a valid signature on every message, which
-# OpenSSL accepts (measured 25/09/2026); with any small-order key a signature on any message can be built by choosing R
-# (measured 26/09/2026). Refused here: the 8 canonical small-order encodings, the 2 encodings with the sign bit set on x = 0,
-# and every non-canonical y >= p. Checked against curve arithmetic: 0 disagreements on 48 special and 200 000 random keys.
-# The same list is in the Go, Java and JS verifiers.
-WEAK_ED25519_KEYS = frozenset(bytes.fromhex(h) for h in (
-    "0100000000000000000000000000000000000000000000000000000000000000",
-    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-    "0000000000000000000000000000000000000000000000000000000000000000",
-    "0000000000000000000000000000000000000000000000000000000000000080",
-    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
-    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
-    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
-    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
-    "0100000000000000000000000000000000000000000000000000000000000080",
-    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"))
+# Ed25519 keys and R values that OpenSSL's cofactorless verify accepts: with the identity key R=identity, S=0 is a valid
+# signature on every message (measured 25/09/2026); with any small-order key a signature on any message can be built by
+# choosing R (26/09/2026). 0.17.0: the check is ed25519_order of the common core (_nucleo/, omega-nucleo-comune 0.7.0): a
+# key that does not decode (y >= p, x = 0 with the sign bit set, no root), of small order or of mixed order, and an R that
+# does not decode or is of small order. The fixed list of 10 keys of 0.x it replaces is a subset. The same checks are in
+# the Go, Java and JS verifiers.
+from ._nucleo import ed25519_order as _ed25519_order  # noqa: E402
+
+
+@functools.lru_cache(maxsize=4096)   # one [L]A per distinct key, and no more than 4096 kept: a process that lives long is given any number of keys
+def _ed25519_key_problem(pk: bytes) -> Optional[str]:
+    return _ed25519_order.key_problem(pk)
 
 
 def weak_ed25519_key(pk: bytes) -> bool:
-    """True for a 32-byte key of small order or with a non-canonical encoding (y >= p)."""
-    if len(pk) != 32 or pk in WEAK_ED25519_KEYS:
-        return True
-    return (int.from_bytes(pk, "little") & ((1 << 255) - 1)) >= 2 ** 255 - 19
+    """True for a key that does not decode, of small order or of mixed order."""
+    return _ed25519_key_problem(bytes(pk)) is not None
 
 
 def verify_signature(public_key_b64: str, signature_b64: str, message: bytes) -> bool:
@@ -119,7 +114,7 @@ def verify_signature(public_key_b64: str, signature_b64: str, message: bytes) ->
         sig = base64.b64decode(signature_b64)
     except (ValueError, TypeError):
         return False
-    if weak_ed25519_key(pk_raw):
+    if _ed25519_key_problem(pk_raw) is not None or _ed25519_order.r_problem(sig) is not None:
         return False
     if BACKEND == "cryptography":
         try:

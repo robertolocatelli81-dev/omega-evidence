@@ -41,22 +41,18 @@ const InjectEnv = "OEVERIFY_INJECT_INTERNAL_ERROR"
 // symlink to /dev/zero exhausted memory): opened O_NONBLOCK so a FIFO does not block the open, accepted only if the
 // OPENED file is regular, read to at most MaxInputBytes+1 bytes. Every refusal is an error, reported by the caller as it
 // reports an unreadable file.
-// small-order / non-canonical Ed25519 keys (with the identity key R=identity, S=0 verifies on every message and OpenSSL accepts it, measured 25/09/2026; with any small-order key a signature on any message can be built by choosing R, measured 26/09/2026) — same list as omega_evidence/signing.py WEAK_ED25519_KEYS
-var weakEd25519Keys = map[string]bool{"0100000000000000000000000000000000000000000000000000000000000000": true, "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f": true, "0000000000000000000000000000000000000000000000000000000000000000": true, "0000000000000000000000000000000000000000000000000000000000000080": true, "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05": true, "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a": true, "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85": true, "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa": true, "0100000000000000000000000000000000000000000000000000000000000080": true, "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff": true}
+// weakEd25519 (0.17.0): a key that does not decode, of small or mixed order, or an R that does not decode or is of small
+// order (ed25519order.go). With the identity key R=identity, S=0 verifies on every message and crypto/ed25519 accepts it
+// (measured 25/09/2026); the fixed list of 10 keys it replaces is a subset. One [L]A per distinct key.
+var edKeyCache = map[string]string{}
 
-func weakEd25519(pk []byte) bool {
-	if len(pk) != 32 || weakEd25519Keys[hex.EncodeToString(pk)] {
-		return true
+func weakEd25519(pk, sig []byte) bool {
+	kp, seen := edKeyCache[string(pk)]
+	if !seen {
+		kp = Ed25519KeyProblem(pk)
+		edKeyCache[string(pk)] = kp
 	}
-	if pk[31]&0x7f != 0x7f || pk[0] < 0xed {
-		return false
-	}
-	for i := 1; i < 31; i++ {
-		if pk[i] != 0xff {
-			return false
-		}
-	}
-	return true
+	return kp != "" || Ed25519RProblem(sig) != ""
 }
 
 // supportedSigAlgs: the classical producer-signature algorithms of the four verifiers, canonical names (Ed25519 only).
@@ -516,7 +512,7 @@ func verifyPack(rp *Receipt, packPath, ledgerPath, trustStore, expectedPQ string
 	} else if len(entries) == 0 {
 		add("ledger-chain", "FAIL", lp+": ledger empty — nothing anchored")
 	} else if n, first, keys := ledgerUnknown(entries); n != 0 { // closed entry schema (2026-10-10): named, never silent
-		add("ledger-chain", "FAIL", fmt.Sprintf("%s: %d entry(ies) with a top-level field outside the closed schema, first at idx %s: %s", lp, n, first, cutRunes(strings.Join(keys, ", "), 120)))   // the keys are cut, never the path
+		add("ledger-chain", "FAIL", fmt.Sprintf("%s: %d entry(ies) with a top-level field outside the closed schema, first at idx %s: %s", lp, n, first, cutRunes(strings.Join(keys, ", "), 120))) // the keys are cut, never the path
 	} else {
 		anch := false
 		for _, e := range entries {
@@ -611,7 +607,7 @@ func verifyPack(rp *Receipt, packPath, ledgerPath, trustStore, expectedPQ string
 			add("producer-signature", "FAIL", "malformed sidecar field: signed_utc is not YYYY-MM-DDTHH:MM:SS+00:00")
 			sigStatus = "FAIL"
 		} else {
-			okSig := !weakEd25519(pk) && ed25519.Verify(ed25519.PublicKey(pk), []byte(declared), sig)
+			okSig := !weakEd25519(pk, sig) && ed25519.Verify(ed25519.PublicKey(pk), []byte(declared), sig)
 			if !okSig || signedDigest != declared {
 				add("producer-signature", "FAIL", "signature invalid or pack changed")
 				sigStatus = "FAIL"

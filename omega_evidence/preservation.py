@@ -247,6 +247,65 @@ def renewal_due(record: Dict[str, Any], weak_algs: List[str]) -> Dict[str, Any]:
             "reason": "current hash algorithm flagged weak" if due else "current algorithm not flagged"}
 
 
+def renewal_calendar(record: Dict[str, Any], year: Optional[int] = None) -> Dict[str, Any]:
+    """By which year the LAST archive timestamp must be renewed, on the schedule of NIST IR 8547 (final, October 2026,
+    Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030, disallowed after 2035) as the registry of the
+    common core holds it (`_nucleo/registry.py`, a copy of omega-nucleo-comune). `renewal_due` asks the caller for the
+    weak hashes; this reads the SIGNATURES the time rests on — the token's own and those of the certificates it
+    carries — from the token, without verifying it (verify_evidence_record does that). `status` is the worst of them
+    in `year` (default: this year, UTC): "acceptable", "deprecated", "disallowed"; "unknown_algorithm" for an
+    identifier the registry has no name for, "no_trusted_time" for an entry without a readable RFC 3161 token.
+    `due` is true for everything but "acceptable". `allowed_until` is the last year in which none is disallowed (None:
+    the registry gives no end, i.e. every signature read is post-quantum). `long_term_hash` says whether the entry's
+    hash is 384 bits or more (ETSI TS 119 312 V2.1.1, clause 5.2.2: archiving over 20 years). A schedule, not a
+    forecast; the certificates of the chain that the token does not carry (the trust anchor's) are not read. The answer
+    says `token_verified: False` in every branch: a token that only NAMES a post-quantum algorithm is "acceptable" here,
+    so the answer is to be used on a record that verify_evidence_record has accepted."""
+    import base64
+    import binascii
+    from . import _tsa_keyid
+    from ._nucleo.registry import ACCEPTABLE, DEFAULT, DEPRECATED, DISALLOWED, RegistryRefused
+    if year is None:
+        year = datetime.now(timezone.utc).year
+    DEFAULT.signature_status("ML-DSA-65", year)              # a year the registry does not take is refused here (ValueError)
+    last = record["archive_timestamps"][-1]
+    alg = last.get("hash_alg")
+    try:
+        long_term = DEFAULT.long_term_hash(alg)
+    except RegistryRefused:
+        long_term = False
+    out: Dict[str, Any] = {"year": year, "registry": DEFAULT.version, "hash_alg": alg, "long_term_hash": long_term,
+                           "signatures": [], "allowed_until": None, "due": True,
+                           "token_verified": False}       # always: the identifiers are READ, the token is verified by verify_evidence_record
+    ts = last.get("timestamp") if isinstance(last.get("timestamp"), dict) else {}
+    tok = ts.get("tsr_b64")
+    algs = None
+    if ts.get("time_source") == "rfc3161" and isinstance(tok, str) and tok:
+        try:
+            algs = _tsa_keyid.signature_algorithms(base64.b64decode(tok, validate=True))
+        except (binascii.Error, ValueError):
+            algs = None
+    if algs is None:
+        out.update(status="no_trusted_time", reason="the last archive timestamp has no RFC 3161 token that is read here: "
+                   "an asserted time proves nothing, at any year")
+        return out
+    order = (ACCEPTABLE, DEPRECATED, DISALLOWED, "unknown_algorithm")
+    worst, ends = ACCEPTABLE, []
+    for where, oid in [("token", o) for o in algs["token"]] + [("certificate", o) for o in algs["certificates"]]:
+        name = _tsa_keyid.SIGNATURE_NAMES.get(oid)
+        status = DEFAULT.signature_status(name, year) if name else "unknown_algorithm"
+        if name and DEFAULT.allowed_until(name) is not None:
+            ends.append(DEFAULT.allowed_until(name))
+        out["signatures"].append({"where": where, "oid": oid, "name": name, "status": status})
+        worst = max(worst, status, key=order.index)
+    out.update(status=worst, allowed_until=min(ends) if ends else None, due=worst != ACCEPTABLE,
+               reason={ACCEPTABLE: "every signature read is acceptable in %d" % year,
+                       DEPRECATED: "a signature the time rests on is deprecated in %d: renew before it is disallowed" % year,
+                       DISALLOWED: "a signature the time rests on is disallowed in %d: a renewal now is too late for it" % year,
+                       "unknown_algorithm": "a signature algorithm the registry has no name for"}[worst])
+    return out
+
+
 def verify_evidence_record(record: Dict[str, Any],
                            pack_paths: Optional[List[str]] = None,
                            tsa_ca_file: Optional[str] = None) -> Dict[str, Any]:

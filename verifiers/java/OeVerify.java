@@ -323,17 +323,62 @@ public class OeVerify {
         byte[] spki = new byte[hdr.length + raw.length]; System.arraycopy(hdr, 0, spki, 0, hdr.length); System.arraycopy(raw, 0, spki, hdr.length, raw.length);
         return KeyFactory.getInstance(alg).generatePublic(new X509EncodedKeySpec(spki));
     }
-    // small-order / non-canonical Ed25519 keys (with the identity key R=identity, S=0 verifies on every message and OpenSSL accepts it, measured 25/09/2026; with any small-order key a signature on any message can be built by choosing R, measured 26/09/2026) — same list as omega_evidence/signing.py WEAK_ED25519_KEYS
-    static final java.util.Set<String> WEAK_ED25519 = java.util.Set.of("0100000000000000000000000000000000000000000000000000000000000000", "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", "0000000000000000000000000000000000000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000080", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa", "0100000000000000000000000000000000000000000000000000000000000080", "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
-    static boolean weakEd25519(byte[] pk) {
-        if (pk.length != 32) return true;
-        StringBuilder h = new StringBuilder(); for (byte b : pk) h.append(String.format("%02x", b & 0xff));
-        if (WEAK_ED25519.contains(h.toString())) return true;
-        if ((pk[31] & 0x7f) != 0x7f || (pk[0] & 0xff) < 0xed) return false;
-        for (int i = 1; i < 31; i++) if ((pk[i] & 0xff) != 0xff) return false;
-        return true;
+    // 0.17.0: a key that does not decode, of small or mixed order, or an R that does not decode or is of small order. The JDK's
+    // Ed25519 (cofactorless) verifies with the identity key R=identity, S=0 on every message (measured 25/09/2026); the fixed
+    // list of 10 keys this replaces is a subset. The code below is copied from cryptovalid-opencore verifiers/java/CvVerify.java
+    // (1493494), relicensed by the copyright holder from its AGPL original; the same checks as ed25519_order of
+    // omega-nucleo-comune 0.7.0 (omega_evidence/_nucleo/). BigInteger, not constant time (public values only).
+    static final java.math.BigInteger EP = java.math.BigInteger.ONE.shiftLeft(255).subtract(java.math.BigInteger.valueOf(19));
+    static final java.math.BigInteger EL = java.math.BigInteger.ONE.shiftLeft(252).add(new java.math.BigInteger("27742317777372353535851937790883648493"));
+    static final java.math.BigInteger ED = java.math.BigInteger.valueOf(-121665).multiply(java.math.BigInteger.valueOf(121666).modInverse(EP)).mod(EP);
+    static final java.math.BigInteger EI = java.math.BigInteger.TWO.modPow(EP.subtract(java.math.BigInteger.ONE).shiftRight(2), EP);
+    static java.math.BigInteger[] edDecode(byte[] b) {   // RFC 8032 5.1.3; null when the 32 octets are not a point
+        if (b == null || b.length != 32) return null;
+        byte[] be = new byte[32]; for (int i = 0; i < 32; i++) be[31 - i] = b[i];
+        java.math.BigInteger n = new java.math.BigInteger(1, be);
+        boolean x0 = n.testBit(255); java.math.BigInteger y = n.clearBit(255);
+        if (y.compareTo(EP) >= 0) return null;
+        java.math.BigInteger yy = y.multiply(y).mod(EP), u = yy.subtract(java.math.BigInteger.ONE).mod(EP), v = ED.multiply(yy).add(java.math.BigInteger.ONE).mod(EP);
+        java.math.BigInteger v3 = v.modPow(java.math.BigInteger.valueOf(3), EP), v7 = v.modPow(java.math.BigInteger.valueOf(7), EP);
+        java.math.BigInteger x = u.multiply(v3).multiply(u.multiply(v7).mod(EP).modPow(EP.subtract(java.math.BigInteger.valueOf(5)).shiftRight(3), EP)).mod(EP);
+        java.math.BigInteger vxx = v.multiply(x).multiply(x).mod(EP);
+        if (vxx.equals(u)) { } else if (vxx.equals(u.negate().mod(EP))) x = x.multiply(EI).mod(EP); else return null;
+        if (x.signum() == 0 && x0) return null;
+        if (x.testBit(0) != x0) x = EP.subtract(x);
+        return new java.math.BigInteger[]{x, y, java.math.BigInteger.ONE, x.multiply(y).mod(EP)};
     }
-    static boolean edVerify(byte[] pk, byte[] msg, byte[] sig) { if (weakEd25519(pk)) return false; try { Signature v = Signature.getInstance("Ed25519"); v.initVerify(key("Ed25519", ED_SPKI, pk)); v.update(msg); return v.verify(sig); } catch (Exception e) { return false; } }
+    static java.math.BigInteger[] edAdd(java.math.BigInteger[] P, java.math.BigInteger[] Q) {   // RFC 8032 5.1.4
+        java.math.BigInteger two = java.math.BigInteger.TWO;
+        java.math.BigInteger a = P[1].subtract(P[0]).multiply(Q[1].subtract(Q[0])).mod(EP), b = P[1].add(P[0]).multiply(Q[1].add(Q[0])).mod(EP);
+        java.math.BigInteger c = P[3].multiply(two).multiply(ED).multiply(Q[3]).mod(EP), d = P[2].multiply(two).multiply(Q[2]).mod(EP);
+        java.math.BigInteger e = b.subtract(a), f = d.subtract(c), g = d.add(c), h = b.add(a);
+        return new java.math.BigInteger[]{e.multiply(f).mod(EP), g.multiply(h).mod(EP), f.multiply(g).mod(EP), e.multiply(h).mod(EP)};
+    }
+    static java.math.BigInteger[] edMul(java.math.BigInteger k, java.math.BigInteger[] P) {
+        java.math.BigInteger[] R = {java.math.BigInteger.ZERO, java.math.BigInteger.ONE, java.math.BigInteger.ONE, java.math.BigInteger.ZERO};
+        for (int i = k.bitLength() - 1; i >= 0; i--) { R = edAdd(R, R); if (k.testBit(i)) R = edAdd(R, P); }
+        return R;
+    }
+    static boolean edNeutral(java.math.BigInteger[] P) { return P[0].mod(EP).signum() == 0 && P[1].subtract(P[2]).mod(EP).signum() == 0; }
+    static String edKeyProblem(byte[] pk) {
+        java.math.BigInteger[] A = edDecode(pk);
+        if (A == null) return "key_not_decodable";
+        if (edNeutral(edMul(java.math.BigInteger.valueOf(8), A))) return "small_order_key";
+        if (!edNeutral(edMul(EL, A))) return "mixed_order_key";
+        return null;
+    }
+    static String edRProblem(byte[] sig) {
+        java.math.BigInteger[] R = sig != null && sig.length == 64 ? edDecode(Arrays.copyOf(sig, 32)) : null;
+        if (R == null) return "r_not_decodable";
+        return edNeutral(edMul(java.math.BigInteger.valueOf(8), R)) ? "small_order_r" : null;
+    }
+    static final Map<String, String> ED_KEY_CACHE = new HashMap<>();
+    static boolean weakEd25519(byte[] pk, byte[] sig) {
+        StringBuilder h = new StringBuilder(); for (byte b : pk) h.append(String.format("%02x", b & 0xff));
+        if (!ED_KEY_CACHE.containsKey(h.toString())) ED_KEY_CACHE.put(h.toString(), edKeyProblem(pk));
+        return ED_KEY_CACHE.get(h.toString()) != null || edRProblem(sig) != null;
+    }
+    static boolean edVerify(byte[] pk, byte[] msg, byte[] sig) { if (weakEd25519(pk, sig)) return false; try { Signature v = Signature.getInstance("Ed25519"); v.initVerify(key("Ed25519", ED_SPKI, pk)); v.update(msg); return v.verify(sig); } catch (Exception e) { return false; } }
     static Boolean mldsaSupported() { try { Signature.getInstance("ML-DSA-65"); return true; } catch (Exception e) { return false; } }
     static boolean mldsaVerify(byte[] pk, byte[] msg, byte[] sig) { try { Signature v = Signature.getInstance("ML-DSA-65"); v.initVerify(key("ML-DSA", MLDSA65_SPKI, pk)); v.update(msg); return v.verify(sig); } catch (Exception e) { return false; } }
 

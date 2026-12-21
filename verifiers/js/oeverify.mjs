@@ -441,7 +441,7 @@ function verifyPackIn(layers, packPath, { ledger = "", trustStore = "", expectPQ
         else if ("fingerprint" in side && side.fingerprint !== fingerprintOf(pk)) { add("producer-signature", "FAIL", "malformed sidecar field: fingerprint is not the one derived from public_key_b64"); sigStatus = "FAIL"; }
         else if ("signed_utc" in side && !signedUtcOK(side.signed_utc)) { add("producer-signature", "FAIL", "malformed sidecar field: signed_utc is not YYYY-MM-DDTHH:MM:SS+00:00"); sigStatus = "FAIL"; }
         else {
-        try { okSig = !weakEd25519(pk) && Boolean(edVerify(null, Buffer.from(declared, "utf-8"), createPublicKey({ key: Buffer.concat([SPKI, pk]), format: "der", type: "spki" }), sig)); } catch { okSig = false; }
+        try { okSig = !weakEd25519(pk, sig) && Boolean(edVerify(null, Buffer.from(declared, "utf-8"), createPublicKey({ key: Buffer.concat([SPKI, pk]), format: "der", type: "spki" }), sig)); } catch { okSig = false; }
         if (!okSig || side.signed_pack_sha3 !== declared) { add("producer-signature", "FAIL", "signature invalid or pack changed"); sigStatus = "FAIL"; }
         else {
           const sid = side.signer_id;
@@ -478,13 +478,53 @@ function verifyPackIn(layers, packPath, { ledger = "", trustStore = "", expectPQ
 
 // ML-DSA-65 (FIPS 204) through OpenSSL >= 3.5 when the runtime has it; otherwise the layer is reported as Python does
 // without a backend (SKIP unverified; FAIL when required) plus the pinned-key and shape checks — never true unverified.
-// small-order / non-canonical Ed25519 keys (with the identity key R=identity, S=0 verifies on every message and OpenSSL accepts it, measured 25/09/2026; with any small-order key a signature on any message can be built by choosing R, measured 26/09/2026) — same list as omega_evidence/signing.py WEAK_ED25519_KEYS
-const WEAK_ED25519 = new Set(["0100000000000000000000000000000000000000000000000000000000000000", "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", "0000000000000000000000000000000000000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000080", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa", "0100000000000000000000000000000000000000000000000000000000000080", "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]);
-function weakEd25519(pk) {
-  if (pk.length !== 32 || WEAK_ED25519.has(pk.toString("hex"))) return true;
-  if ((pk[31] & 0x7f) !== 0x7f || pk[0] < 0xed) return false;          // y >= p = 2^255-19 only when bytes 1..30 are 0xff too
-  for (let i = 1; i < 31; i++) if (pk[i] !== 0xff) return false;
-  return true;
+// 0.17.0: a key that does not decode, of small or mixed order, or an R that does not decode or is of small order. Node's
+// verify (OpenSSL, cofactorless) accepts the identity key with R=identity, S=0 on every message (measured 25/09/2026); the
+// fixed list of 10 keys this replaces is a subset. The code below is copied from cryptovalid-opencore
+// verifiers/js/cvverify.mjs (1493494), relicensed by the copyright holder from its AGPL original; the same checks as
+// ed25519_order of omega-nucleo-comune 0.7.0 (omega_evidence/_nucleo/). BigInt, not constant time (public values only).
+const ED_P = (1n << 255n) - 19n, ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
+const edm = (a) => ((a % ED_P) + ED_P) % ED_P;
+const edPow = (b, e) => { let r = 1n; b = edm(b); while (e > 0n) { if (e & 1n) r = r * b % ED_P; b = b * b % ED_P; e >>= 1n; } return r; };
+const ED_D = edm(-121665n * edPow(121666n, ED_P - 2n)), ED_I = edPow(2n, (ED_P - 1n) / 4n);
+function edDecode(b) {   // RFC 8032 5.1.3; null when the 32 octets are not a point
+  if (!b || b.length !== 32) return null;
+  let n = 0n; for (let i = 31; i >= 0; i--) n = (n << 8n) | BigInt(b[i]);
+  const x0 = n >> 255n, y = n & ((1n << 255n) - 1n);
+  if (y >= ED_P) return null;
+  const u = edm(y * y - 1n), v = edm(ED_D * y * y + 1n);
+  let x = edm(u * edPow(v, 3n) % ED_P * edPow(u * edPow(v, 7n), (ED_P - 5n) / 8n));
+  const vxx = edm(v * x * x);
+  if (vxx === u) { /* root */ } else if (vxx === edm(-u)) x = edm(x * ED_I); else return null;
+  if (x === 0n && x0 === 1n) return null;
+  if ((x & 1n) !== x0) x = ED_P - x;
+  return [x, y, 1n, edm(x * y)];
+}
+function edAdd(P, Q) {   // RFC 8032 5.1.4
+  const a = edm((P[1] - P[0]) * (Q[1] - Q[0])), b = edm((P[1] + P[0]) * (Q[1] + Q[0]));
+  const c = edm(P[3] * 2n * ED_D * Q[3]), d = edm(P[2] * 2n * Q[2]);
+  const e = b - a, f = d - c, g = d + c, h = b + a;
+  return [edm(e * f), edm(g * h), edm(f * g), edm(e * h)];
+}
+function edMulPt(k, P) { let R = [0n, 1n, 1n, 0n]; for (let i = BigInt(k.toString(2).length) - 1n; i >= 0n; i--) { R = edAdd(R, R); if ((k >> i) & 1n) R = edAdd(R, P); } return R; }
+const edNeutral = (P) => P[0] === 0n && edm(P[1] - P[2]) === 0n;
+function ed25519KeyProblem(pk) {
+  const A = edDecode(pk);
+  if (A === null) return "key_not_decodable";
+  if (edNeutral(edMulPt(8n, A))) return "small_order_key";
+  if (!edNeutral(edMulPt(ED_L, A))) return "mixed_order_key";
+  return null;
+}
+function ed25519RProblem(sig) {
+  const R = sig && sig.length === 64 ? edDecode(sig.subarray(0, 32)) : null;
+  if (R === null) return "r_not_decodable";
+  return edNeutral(edMulPt(8n, R)) ? "small_order_r" : null;
+}
+const ED_KEY_CACHE = new Map();
+function weakEd25519(pk, sig) {
+  const hx = pk.toString("hex");
+  if (!ED_KEY_CACHE.has(hx)) ED_KEY_CACHE.set(hx, ed25519KeyProblem(pk));
+  return ED_KEY_CACHE.get(hx) !== null || ed25519RProblem(sig) !== null;
 }
 const MLDSA65_SPKI_PREFIX = Buffer.from("308207b2300b0609608648016503040312038207a100", "hex");   // SEQ{ SEQ{OID 2.16.840.1.101.3.4.3.18}, BIT STRING(0x00||1952 bytes) }
 function mldsa65Verify(pk, msg, sig) {

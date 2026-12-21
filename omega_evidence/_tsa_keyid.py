@@ -47,6 +47,8 @@ import os
 import re
 from typing import Callable, Dict, List, Optional, Tuple
 
+from ._nucleo import openssl as _nucleo_openssl
+
 OID_SIGNED_DATA = "1.2.840.113549.1.7.2"
 OID_TSTINFO = "1.2.840.113549.1.9.16.1.4"
 OID_SIGNING_CERTIFICATE = "1.2.840.113549.1.9.16.2.12"      # RFC 2634 §5.4, ESSCertID with SHA-1
@@ -153,43 +155,65 @@ def status_granted(tsr: bytes) -> bool:
         return False
 
 
-WEAK_DIGESTS = {"1.2.840.113549.2.2": "MD2", "1.2.840.113549.2.4": "MD4", "1.2.840.113549.2.5": "MD5", "1.3.14.3.2.26": "SHA-1"}
-# the digests a token's signature may be made over: a closed list, SHA-2 (FIPS 180-4) and SHA-3 (FIPS 202). Anything else
-# is refused, a name of the list above or not: openssl also reads a signature identifier there as its digest
-# (sha1WithRSAEncryption as SHA-1, md5WithRSAEncryption as MD5; measured with OpenSSL 3.0.22 on 2026-12-17)
-SIGNER_DIGESTS = frozenset("2.16.840.1.101.3.4.2.%d" % n for n in range(1, 11))
+# 0.17.0: the rule of the token's own signature is rule 5 of the common core (omega-nucleo-comune 0.7.0, _nucleo/openssl.py),
+# not a copy written here: the same closed list (SHA-2, SHA-3), the same verdict on 252 000 replies (42 built ones and
+# 6 000 changed bytes of each, compared on 21/12/2026). Its reasons are worded as the core words them: without the
+# suffix ": not taken since 0.16.0"; a token with no SignerInfo, and some replies 0.16.0 called a SignerInfo not read,
+# now "the token's SignerInfo is not read" and "the reply is not read".
+WEAK_DIGESTS = _nucleo_openssl.WEAK_DIGESTS
+SIGNER_DIGESTS = _nucleo_openssl.SIGNER_DIGESTS
 
 
 def weak_signer_digest(tsr: bytes) -> Optional[str]:
-    """Why the token's own signature is not taken (0.16.0), or None. `-auth_level 1` looks at the certificates of the
-    chain, not at the token's signature: a SignerInfo whose digestAlgorithm is not one of SIGNER_DIGESTS (MD2, MD4, MD5
-    and SHA-1 are named) is refused, and so is a reply whose SignerInfos are not read here as strict DER (any sid form,
-    RFC 5652 §5.3)."""
+    """Why the token's own signature is not taken (0.16.0), or None: `-auth_level 1` looks at the certificates of the
+    chain, not at the token's signature (RFC 5652 §5.3, every SignerInfo, any sid form)."""
+    return _nucleo_openssl.weak_token_signature(tsr)
+
+
+# signature algorithm identifiers -> the name under which the registry of the common core dates them (NIST IR 8547).
+# rsaEncryption and RSASSA-PSS do not say their digest in the identifier: they stand under RS256 and PS256, which the
+# registry dates like every other RSA name. Sources (rfc-editor.org, read on 2026-12-18): RFC 4055, RFC 5754, RFC 8410,
+# RFC 9882 (ML-DSA in CMS), RFC 9814 (SLH-DSA in CMS). An identifier outside this list has no name: the caller refuses it
+SIGNATURE_NAMES = {"1.2.840.113549.1.1.1": "RS256", "1.2.840.113549.1.1.10": "PS256", "1.2.840.113549.1.1.11": "RS256",
+                   "1.2.840.113549.1.1.12": "RS384", "1.2.840.113549.1.1.13": "RS512", "1.2.840.10045.4.3.2": "ES256",
+                   "1.2.840.10045.4.3.3": "ES384", "1.2.840.10045.4.3.4": "ES512", "1.3.101.112": "Ed25519",
+                   "1.3.101.113": "Ed448", "2.16.840.1.101.3.4.3.17": "ML-DSA-44", "2.16.840.1.101.3.4.3.18": "ML-DSA-65",
+                   "2.16.840.1.101.3.4.3.19": "ML-DSA-87"}
+SIGNATURE_NAMES.update(("2.16.840.1.101.3.4.3.%d" % (20 + n), "SLH-DSA-%s-%s%s" % (h, bits, v)) for n, (h, bits, v) in enumerate(
+    (h, bits, v) for h in ("SHA2", "SHAKE") for bits in ("128", "192", "256") for v in ("s", "f")))
+
+
+def signature_algorithms(tsr: bytes) -> Optional[Dict]:
+    """What the signatures a token rests on are made with, READ from the reply and not verified: {"token": [one
+    identifier per SignerInfo], "certificates": [one per certificate the token carries]}, each a dotted OID (its name is
+    SIGNATURE_NAMES.get(oid)). None for a reply that has no token or is not read here as strict DER."""
     try:
         kids = _items(_one(bytes(tsr), "TimeStampResp", 0x30), "TimeStampResp")
-        if len(kids) == 1:
-            return None   # no token: no signature to judge; the verdict is the reply's status
         if len(kids) != 2 or kids[1][0] != 0x30:
-            return "the token's SignerInfo is not read"
+            return None
         ci = _items(kids[1][1], "ContentInfo")
         if len(ci) != 2 or ci[1][0] != 0xA0:
-            return "the token's SignerInfo is not read"
+            return None
         sd = _items(_one(ci[1][1], "SignedData", 0x30), "SignedData")
-        sis = _items(sd[-1][1], "signerInfos") if sd and sd[-1][0] == 0x31 else []
-        if not sis:
-            return "the token has no SignerInfo"
-        for tag, val in sis:
-            si = _items(val, "SignerInfo") if tag == 0x30 else []
-            alg = _items(si[2][1], "digestAlgorithm") if len(si) > 2 and si[2][0] == 0x30 else []
+        if len(sd) < 4 or sd[-1][0] != 0x31:
+            return None
+        token, certs = [], []
+        for tag, val in _items(sd[-1][1], "signerInfos"):
+            si = [x for x in (_items(val, "SignerInfo") if tag == 0x30 else []) if x[0] != 0xA0]   # without signedAttrs
+            alg = _items(si[3][1], "signatureAlgorithm") if len(si) > 4 and si[3][0] == 0x30 and si[4][0] == 0x04 else []
             if not alg or alg[0][0] != 0x06:
-                return "the token's SignerInfo is not read"
-            oid = _oid(alg[0][1], "digestAlgorithm")
-            if oid not in SIGNER_DIGESTS:
-                return (f"the token's signature is made over {WEAK_DIGESTS.get(oid, 'the algorithm ' + oid)} "
-                        "(SignerInfo digestAlgorithm): not taken since 0.16.0")
+                return None
+            token.append(_oid(alg[0][1], "signatureAlgorithm"))
+        for tag, val in sd[3:-1]:
+            for t, v in (_items(val, "certificates") if tag == 0xA0 else []):
+                cert = _items(v, "Certificate") if t == 0x30 else []
+                alg = _items(cert[1][1], "signatureAlgorithm") if len(cert) == 3 and cert[1][0] == 0x30 else []
+                if not alg or alg[0][0] != 0x06:
+                    return None
+                certs.append(_oid(alg[0][1], "signatureAlgorithm"))
+        return {"token": token, "certificates": certs} if token else None
     except DerError:
-        return "the token's SignerInfo is not read"
-    return None
+        return None   # classe-ok: C9 None is "not read here", never "no signatures": renewal_calendar answers no_trusted_time, due
 
 
 def read_reply(tsr: bytes) -> Optional[Dict]:

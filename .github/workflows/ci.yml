@@ -20,6 +20,11 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/ruff" && "$RUNNER_TEMP/ruff/bin/pip" install -q ruff==0.15.12
           "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --select F,E9 .
+      - name: omega_evidence/_nucleo/ is omega-nucleo-comune at its signed tag v0.7.0, unmodified (0.17.0)
+        run: |
+          git clone -q --depth 1 --branch v0.7.0 https://github.com/robertolocatelli81-dev/omega-nucleo-comune.git "$RUNNER_TEMP/nucleo"
+          test "$(git -C "$RUNNER_TEMP/nucleo" rev-parse HEAD)" = c4f8a55944c4381ddc573d3a6d624f624bff3886
+          python3 "$RUNNER_TEMP/nucleo/nucleo_sync.py" check .
 
   test:
     # The whole suite on the three systems, every Python from the declared minimum (3.9) to the newest, with and
@@ -278,6 +283,8 @@ jobs:
         run: OE_EXIT74_REQUIRE_ALL=1 OEVERIFY_GO="$RUNNER_TEMP/oeverify" OEVERIFY_JAVA="java -cp $RUNNER_TEMP/oej OeVerify" python tests/test_receipt_exit74.py
       - name: "A trust store with an appended key: Python, Node, Go and Java all refuse (the test job has Node alone)"
         run: OE_REQUIRE_ALL_VERIFIERS=1 OEVERIFY_GO="$RUNNER_TEMP/oeverify" OEVERIFY_JAVA="java -cp $RUNNER_TEMP/oej OeVerify" python tests/test_banchi_20261120.py -v TestTrustReplayChangesNoKey.test_the_other_verifiers_agree
+      - name: "Ed25519: a key of mixed order, an R of small order, the identity key: FAIL in the four verifiers (0.17.0)"
+        run: OE_REQUIRE_ALL_VERIFIERS=1 OEVERIFY_GO="$RUNNER_TEMP/oeverify" OEVERIFY_JAVA="java -cp $RUNNER_TEMP/oej OeVerify" python tests/test_ed25519_order_20261221.py -v
 
   cryptovalid-interop:
     # The ledger profile is cryptovalid's: a ledger written here must verify with the NEWEST cryptovalid-opencore

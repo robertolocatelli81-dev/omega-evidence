@@ -71,8 +71,7 @@ class TheSignersDigest(unittest.TestCase):
                             ("2.16.840.1.101.3.4.2.0", "608648016503040200")):
             for sid in (0x30, 0x80):
                 self.assertEqual(KI.weak_signer_digest(reply_with_digest(oid, sid)),
-                                 f"the token's signature is made over the algorithm {dotted} (SignerInfo digestAlgorithm): "
-                                 "not taken since 0.16.0")
+                                 f"the token's signature is made over the algorithm {dotted} (SignerInfo digestAlgorithm)")   # 0.17.0: the core's words
         for bad in ("1.3.14.3.2.26", "1.2.840.113549.2.5", "1.2.840.113549.1.1.5", "2.16.840.1.101.3.4.2.11", "2.16.840.1.101.3.4.2.0"):
             self.assertNotIn(bad, KI.SIGNER_DIGESTS)
         self.assertEqual(len(KI.SIGNER_DIGESTS), 10)
@@ -125,7 +124,7 @@ class TheSignersDigest(unittest.TestCase):
         self.assertIsNone(KI.weak_signer_digest(whole(t(0x30, sd()))))
         for bad, why in ((whole(t(0x30, sd()), after=t(0x05, b"")), "the token's SignerInfo is not read"),   # a third element in ContentInfo
                          (whole(t(0x30, sd(alg_tag=0x31))), "the token's SignerInfo is not read"),            # digestAlgorithm is a SET
-                         (whole(t(0x30, sd(sis_tag=0xA1))), "the token has no SignerInfo"),                   # the last element is not the SET
+                         (whole(t(0x30, sd(sis_tag=0xA1))), "the token's SignerInfo is not read"),   # 0.17.0: the core's words                   # the last element is not the SET
                          (whole(t(0x31, sd())), "the token's SignerInfo is not read"),                        # SignedData is a SET
                          (whole(t(0x30, sd()) + t(0x30, sd())), "the token's SignerInfo is not read")):       # two SignedData
             self.assertEqual(KI.weak_signer_digest(bad), why, bad.hex())
@@ -183,7 +182,7 @@ class RealTokens(unittest.TestCase):
             self.assertIs(v["verified"], False, (name, v))
             self.assertIs(v["crypto_verified"], False, (name, v))
             self.assertEqual(v["reason"], "the token's signature is made over the algorithm 1.2.840.113549.1.1.5 "
-                                          "(SignerInfo digestAlgorithm): not taken since 0.16.0")
+                                          "(SignerInfo digestAlgorithm)")
         # where openssl did not sign over SHA-1 when asked (OpenSSL 4.1.0 on the Windows runners gave a SHA-256 token
         # in agent-payment-chain on 2026-12-17) the name SHA-1 is written in, so the refusal is asserted on every openssl
         tsr1, ski1 = (t if KI.weak_signer_digest(t) else with_digest_oid(t, "2b0e03021a") for t in (tsr1, ski1))
@@ -192,7 +191,7 @@ class RealTokens(unittest.TestCase):
             self.assertIs(v["verified"], want, v)
             self.assertIs(v["crypto_verified"], want, v)
             if not want:
-                self.assertEqual(v["reason"], "the token's signature is made over SHA-1 (SignerInfo digestAlgorithm): not taken since 0.16.0")
+                self.assertEqual(v["reason"], "the token's signature is made over SHA-1 (SignerInfo digestAlgorithm)")
 
 
 if __name__ == "__main__":

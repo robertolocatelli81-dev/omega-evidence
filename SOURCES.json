@@ -42,6 +42,13 @@
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
       "pinned": "7f2abea28a98e2c5972e202340a13456ccaf144d",
       "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
+    },
+    {
+      "id": "omega-nucleo-comune",
+      "kind": "github-release",
+      "ref": "robertolocatelli81-dev/omega-nucleo-comune",
+      "pinned": "v0.7.0",
+      "why": "the copy in omega_evidence/_nucleo/ (ci.yml checks it is v0.7.0 unmodified)"
     }
   ]
 }

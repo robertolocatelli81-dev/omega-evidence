@@ -1,5 +1,5 @@
-"""2026-12-19, review of the prototype 4b135fe (Agent Audit Trail -04 ... -12, renewal calendar);
-ported without the renewal calendar (it needs omega-nucleo-comune 0.6.0, not released): (3) is not here.
+"""2026-12-19, review of the prototype 4b135fe (Agent Audit Trail -04 ... -12, renewal calendar); 0.17.0 ports the
+renewal calendar too, on omega-nucleo-comune 0.7.0, with (3).
 
 (1) A `batch` object is neither hashed nor signed: a platform_attestation whose bound_value is foreign passed as "bound
     to the chain head" as soon as a batch naming that value as merkle_root was attached to its record, while
@@ -10,7 +10,7 @@ ported without the renewal calendar (it needs omega-nucleo-comune 0.6.0, not rel
     verify_signature), an Ed25519 key given as a list, the two `or` of the sig_alg refusal, and --tombstone-kid.
 (5) CLI options that no test named: --draft-reading, --heartbeat-tolerance, --prior-tail-hash.
 (6) A signed chain cannot be read as an older revision by removing `principal`: the signatures cover it.
-Positive control: on 4b135fe the tests of (1) and (2) fail; the others pass there and kill the mutants named."""
+Positive control: on 4b135fe the tests of (1), (2) and (3) fail; the others pass there and kill the mutants named."""
 import base64
 import copy
 import hashlib
@@ -206,6 +206,17 @@ class TestCompletenessStatementAndALaterDeletion(Base):
         self.assertTrue(res["ok"], _why(res))
         self.assertEqual(res["completeness_statements"], [{"i": 4, "checked": True, "ok": True, "record_count": 4}])
 
+
+
+class TestRenewalCalendarSaysItDidNotVerify(unittest.TestCase):
+    def test_token_verified_is_false_in_every_branch(self):
+        import test_renewal_calendar_20261218 as T
+        from omega_evidence import preservation as PR
+        forged = PR.renewal_calendar(T.record(T.reply([T.MLDSA65])), 2046)    # a reply that only NAMES ML-DSA-65: nothing is signed
+        self.assertEqual((forged["status"], forged["due"], forged["token_verified"]), ("acceptable", False, False))
+        for rec in (T.record(T.reply([T.RSA256])), T.record(None), T.record(b"\x30\x00"), T.record(T.reply([T.SHA1RSA])),
+                    T.record(T.reply([T.RSA256]), source="asserted")):
+            self.assertIs(PR.renewal_calendar(rec, 2026)["token_verified"], False)
 
 class TestMutantsThatLived(Base):
     def test_verify_signature_wants_both_signatures_of_a_hybrid(self):

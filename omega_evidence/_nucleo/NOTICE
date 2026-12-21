@@ -1,0 +1,58 @@
+omega-nucleo-comune
+Copyright (C) 2026 Roberto Locatelli
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The modules are taken from earlier works by the same author, each already reviewed there, and cited at the line
+where they enter. cryptovalid-opencore is licensed AGPL-3.0-or-later: the parts of its verifier.py and
+test_platforms_20261124.py named below were written by this author alone, who licenses them here, as their copyright
+holder, under Apache-2.0; cryptovalid-opencore itself stays AGPL-3.0-or-later. ap2-evidence-pack and aee-verifier are
+Apache-2.0. On 2026-11-25 cryptovalid 0.29.0 and ap2-evidence-pack 1.11.0 are not released: their commits named below
+are in their public repositories, reachable by hash, on branches that are not the default one.
+
+- nucleo/programs.py  which_absolute: cryptovalid (cryptovalid-opencore), 0.29.0 in preparation, commit f7883c9,
+                      verifier.py `which`.
+- nucleo/files.py     create_exclusive / create_private / private_tmpdir: cryptovalid commit 809be6a (unchanged in
+                      f7883c9), verifier.py `create_private` and `owner_only`; ap2-evidence-pack commits df398fa and
+                      5df7cb4, ap2_evidence.py `_create_exclusive` and `_private_tmpdir`.
+- nucleo/jsonio.py    json_loads_bounded / json_nesting_depth / _RecursionHeadroom: cryptovalid commit f7883c9,
+                      verifier.py (SPEC §30).
+                      json_loads_strict (0.2.0): rule after RFC 8259 and RFC 7493, written here, modelled on OMEGA
+                      core/strict_json.py and omega-evidence loads_strict (same author).
+- nucleo/canonical.py canonical_json_jcs: aee-verifier commit 0d8cee1, aee_verifier/jcs.py (Apache-2.0).
+- nucleo/openssl.py   run_openssl, crashed, anchors_above (0.3.0): ap2-evidence-pack commit ec5e608, ap2_evidence.py
+                      `_run_openssl`, `_crashed`, `_anchors_above`; omega-evidence dac3d5b, `_tsa_keyid.anchors_above`;
+                      agent-payment-chain 498b715, apc_registry.py `_signing_cas` (same author). nucleo/mldsa.py:
+                      ap2-evidence-pack ec5e608, pqcrypto/sigsuite.py.
+- nucleo/isolation.py (0.4.0): written here, after a prototype by the same author and OMEGA core/bell_leak_test.py
+                      (same author, private); no code of others. The works of others on the idea are cited in
+                      README.md, "Isolation by CHSH", and in DIFFERENZE.md.
+- nucleo/bell_beacon.py (0.6.0): written here; the format is the one of Twine 1.0 as twine-protocol/twine-rs (MIT,
+                      commit 648c132) and twine-protocol/documentation (GPL-3.0, commit 1fe6af5) describe it, read
+                      and not copied. Twine and CURBy: University of Colorado Boulder and NIST (J. Palfree et al.).
+- nucleo/registry.py (0.6.0): written here. The years come from NIST IR 8547 (October 2026, a work of the U.S.
+                      Government), Table 2; the rule of the hashes of 384 bits from ETSI TS 119 312 V2.1.1
+                      (2026-06), clause 5.2.2; the names of the composite algorithms from RFC 10073. Facts and names
+                      taken from them, no text or table copied.
+- nucleo/longterm.py  (0.6.0): written here, after the procedure of RFC 4998 (T. Gondrom, R. Brandner, U. Pordesch,
+                      2007), sections 5.2 and 5.3; no ASN.1 or text of the RFC is in the code. The earlier renewal
+                      by the same author, omega-evidence omega_evidence/preservation.py (Apache-2.0), was read and
+                      not copied: DIFFERENZE.md says what is the same and what differs.
+- nucleo/ed25519_order.py (0.7.0): the code of pq-scitt src/pq_scitt/ed25519_order.py (Apache-2.0, same author;
+                      itself cryptovalid-opencore ed25519_order.py of 0.21.0, same author), with one change
+                      (strict_problem: a key that is not bytes or bytearray is refused before the cache is read);
+                      the docstring says where it comes from. Written from RFC 8032 (S. Josefsson, I. Liusvaara, 2017),
+                      sections 5.1.3 and 5.1.4. The classes of novifinancial/ed25519-speccheck are cited, not copied.
+- nucleo/files.py read_regular (0.7.0): from rigorous-levels' prototype of 2026-12-19, record._read_file (same
+                      author); here a file whose size or modification time differs after the read is refused too,
+                      the limit is checked and O_NOCTTY is set.
+- tests/test_vectors_rfc8785.py reads the vectors of RFC 8785 (A. Rundgren, B. Jordan, S. Erdtman, 2020, IETF Trust)
+                      at test time from the official text named by NUCLEO_RFC8785; no vector, table or sample of the
+                      RFC is kept in this repository: the test finds them by three short phrases of that text, and
+                      DIFFERENZE.md cites one pair of numbers (Independent Submission stream: TLP 5.0 sections 3.c
+                      and 4 do not apply, §8).
+- tests/test_programs.py, tests/test_files.py: cases adapted from cryptovalid test_platforms_20261124.py (f7883c9,
+                      classes NeverTheProgramOfTheCurrentFolder and TemporaryNamesOnWindows; there AGPL-3.0-or-later,
+                      here Apache-2.0 by the same author). tests/test_canonical.py: unit cases from aee-verifier
+                      tests/test_units.py (0d8cee1, Apache-2.0).
+
+Where the sources differ from what is here, DIFFERENZE.md names each change and why.

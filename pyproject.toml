@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omega-evidence"
-version = "0.16.0"
+version = "0.17.0"
 description = "Open, standard toolkit for verifiable, long-term compliance evidence"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -21,6 +21,7 @@ include = ["omega_evidence*"]
 
 [tool.setuptools.package-data]
 "omega_evidence.pqbackends" = ["vectors/*.jsonl"]   # 0.12.0: the NIST vectors of the ML-DSA KAT gate ship in the wheel
+"omega_evidence._nucleo" = ["LICENSE", "NOTICE", "NUCLEO_MANIFEST.json"]   # 0.17.0: the copy of omega-nucleo-comune 0.7.0
 
 [project.scripts]
 omega-evidence-verify = "omega_evidence.verifier:main"

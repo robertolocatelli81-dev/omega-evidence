@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.16.0
+pip install omega-evidence==0.17.0
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.16.0
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.17.0
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -142,7 +142,7 @@ the author has an IPR disclosure on the datatracker: reading, writing and verify
 **The current revision is -12** (11 December 2026, expires 14 June 2027; IETF datatracker, read on 18 December 2026:
 "Agent Audit Trail: A Tamper-Evident Record Format for Autonomous AI Systems"). Until 0.16.0 this module implemented -04.
 
-**Rule (written on 18 December 2026, before the code; unreleased after 0.16.0): a chain is judged by ONE revision of the draft, and the verdict
+**Rule (written on 18 December 2026, before the code; released in 0.17.0): a chain is judged by ONE revision of the draft, and the verdict
 names it.** The revision is the caller's (`verify_chain(revision="04" … "12")`, CLI `--revision`); else the one the
 genesis record declares in `action_detail.draft_revision` (`"draft-sharif-agent-audit-trail-NN"` — the draft has no
 revision marker, so this member is this module's own and its export writes it); else it is inferred with the draft's
@@ -468,7 +468,15 @@ instant or asks for the token's genTime, and the result says which); DSSE v1.0.2
 tokens; since 0.16.0, with the caller's trusted root, the Sigstore Client Spec §4.2–4.4: RFC 5280 path at the verified
 time, SCTs and Merkle proofs of RFC 6962 / RFC 9162, C2SP signed-note and tlog-checkpoint, Rekor v1 and v2 entries); RFC 4998 / eIDAS LTA renewal *semantics*
 (`preservation`: long-term evidence records renewed across hash and timestamp aging, verifiable
-offline, tested — not the RFC 4998 ASN.1 wire format); Ed25519 with an optional post-quantum
+offline, tested — not the RFC 4998 ASN.1 wire format; since 0.17.0 `preservation.renewal_calendar(record,
+year)` says by which year the last time-stamp must be renewed — it reads the signature algorithms of the token and of
+the certificates the token carries (not those of the trust anchor, and without verifying the token: the answer carries
+`token_verified: false` in every branch, and a token that only names a post-quantum algorithm reads as acceptable — use
+it on a record `verify_evidence_record` has accepted) and dates them with
+the registry of omega-nucleo-comune 0.7.0, copied unmodified into `omega_evidence/_nucleo` by
+`nucleo_sync.py` (NIST IR 8547, final, October 2026, Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030,
+disallowed after 2035; ML-DSA and SLH-DSA have no end year) — a schedule, not a forecast; an algorithm the registry has
+no name for, and a time that is only asserted, are `due`); Ed25519 with an optional post-quantum
 co-signature — since 0.7.0 **ML-DSA-65 (FIPS 204)** built in through `cryptography` ≥ 48, SLH-DSA (FIPS 205)
 through an external liboqs backend; any PQ scheme is admitted only by a known-answer-test gate (the built-in
 ML-DSA backend must pass the NIST ACVP sigVer vectors shipped in `pqbackends/vectors/` before it is registered) —
@@ -537,9 +545,30 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### Unreleased — Agent Audit Trail: chains of draft -04 … -12, each judged by one revision (19 December 2026)
+### 0.17.0 — Agent Audit Trail -04 … -12; Ed25519 keys of mixed order and R of small order; the common core (21 December 2026)
 
-Not in a release yet; the version in `pyproject.toml` is still 0.16.0. `omega_evidence.interop.aat` follows
+- **Ed25519, in the four verifiers.** A producer signature is checked before the library's verify (Python
+  `cryptography` or the pure backend, Go `crypto/ed25519`, the JDK, Node): the key must decode as RFC 8032 §5.1.3 says,
+  not be of small order and lie in the subgroup of order L, and R must decode and not be of small order. The libraries'
+  cofactorless verify accepts a key of mixed order (with A + T, T of small order: 2, 4 or 8, the holder of A signs for it
+  whenever the order of T divides the hash) and R = identity with S = k·a; neither is a forgery without the secret, but
+  one secret then signs under eight keys (A + T for each T of small order). RFC 8032 §5.1.7 step 1 already refuses a key
+  or an R that does not decode; OpenSSL reads some of them anyway (y >= p, x = 0 with the sign bit set). Up to 0.16.0 the four verifiers refused only a fixed list of 10 keys (the small-order ones and
+  the two with x = 0 and the sign bit set) and y >= p, a subset. The Python check is `ed25519_order` of the common core;
+  the Go, Java and JS ones are copied from cryptovalid-opencore (NOTICE). `tests/test_ed25519_order_20261221.py`: 10 tests,
+  eight in the four verifiers (the CI job independent-verifiers requires all four; each case first checks that OpenSSL
+  accepts the signature) and two in Python only (several keys in one process; the answers kept for at most 4096 keys,
+  since a library may be called by a process that lives long); with the four files of 0.16.0, 5 of the 10 fail; 17 mutants of the new
+  lines (Python, Go, Java, JavaScript) all fail the tests.
+- **The common core.** `omega_evidence/_nucleo/` is omega-nucleo-comune 0.7.0 (commit c4f8a55), copied unmodified by its
+  `nucleo_sync.py`; the CI checks it against the signed tag. New on it: `preservation.renewal_calendar(record, year)`, by which year the last
+  time-stamp of an evidence record must be renewed, from the prototype of 18 December 2026 (above, `preservation`;
+  `tests/test_renewal_calendar_20261218.py`, 7 tests, and the test (3) of `tests/test_nemesis_aat12_20261219.py`). The rule on the TSA token's own signature (0.16.0) is now the
+  core's rule 5 (`weak_token_signature`), not a copy written here: the same verdict on 240 000 replies compared with
+  0.16.0's code (built replies and single changed bytes); its reasons are worded as the core words them: without the
+  suffix ": not taken since 0.16.0", and "the token's SignerInfo is not read" / "the reply is not read" where 0.16.0 said
+  "the token has no SignerInfo" / "the token's SignerInfo is not read". **A change for callers that match on `reason`.**
+- **Agent Audit Trail: chains of draft -04 … -12, each judged by one revision.** `omega_evidence.interop.aat` follows
 draft-sharif-agent-audit-trail-12 (the revision in force on the IETF datatracker, read on 19 December 2026; there is no
 -13), as the section "Agent Audit Trail interop" above writes it, rule first: a chain is judged by one revision, given,
 declared by its genesis record or inferred, and the verdict names it (`revision`, `revision_basis`); what each of -05 …
@@ -658,7 +687,7 @@ CR CR LF — derived from its code with the line end of Windows, not run on Wind
 - It updates itself (it proposes, it does not apply): Dependabot every week for the Actions, pip and Go
   (`verifiers/go`); the CI also runs every Wednesday; `SOURCES.json` lists the drafts this toolkit reads and gitleaks, and
   `.github/workflows/sources-drift.yml` checks them every Wednesday with `fonti.py` of omega-nucleo-comune. On 2026-12-12
-  the Agent Audit Trail draft was at -12 while this toolkit read -04; the unreleased version after 0.16.0 reads -04 … -12 (above).
+  the Agent Audit Trail draft was at -12 while this toolkit read -04; 0.17.0 reads -04 … -12 (above).
 - **Windows: `MlDsaFileSigner.keygen` ran `icacls` by its bare name.** For a bare name Windows looks in the folder of
   python.exe and in the current folder before System32, so a program named `icacls.exe` left in the folder where keygen
   runs would have run instead, with the caller's rights (present since 0.14.1). icacls is now the one of the system

@@ -3503,7 +3503,8 @@ class TestOpensslNotFromTheCurrentFolder20261217(unittest.TestCase):
         root = Path(ts.__file__).parent
         found = [(p.relative_to(root).as_posix(), n) for p in sorted(root.rglob("*.py"))
                  for n, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if "shutil.which(" in ln]
-        self.assertEqual([f for f, _ in found], ["timestamp.py"], found)   # only inside _openssl_exe
+        # only inside _openssl_exe, and inside which_absolute of the copy of the common core (the same rule, at its source)
+        self.assertEqual([f for f, _ in found], ["_nucleo/programs.py", "timestamp.py"], found)
 
     def test_a_result_that_is_not_a_full_path_is_set_aside(self):
         from omega_evidence import timestamp as ts
