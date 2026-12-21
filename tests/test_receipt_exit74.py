@@ -116,28 +116,24 @@ def _build_fixtures(d):
 def _find_runtimes(d):
     RUNTIMES["python"] = [sys.executable, "-m", "omega_evidence"]
     RUNTIMES["node"] = ["node", os.path.join(ROOT, "verifiers", "js", "oeverify.mjs")] if shutil.which("node") else "no node on PATH"
-    go = os.environ.get("OEVERIFY_GO")
-    if not go and shutil.which("go"):
-        b = os.path.join(d, "oeverify")
+    # as test_banchi_20261120: OEVERIFY_GO is one path, OEVERIFY_JAVA is split on spaces; never shlex (POSIX rules eat
+    # the backslashes of a Windows path)
+    if os.environ.get("OEVERIFY_GO"):
+        RUNTIMES["go"] = [os.environ["OEVERIFY_GO"]]
+    elif shutil.which("go"):
+        b = os.path.join(d, "oeverify.exe" if os.name == "nt" else "oeverify")
         r = subprocess.run(["go", "build", "-o", b, "./cmd/oeverify"], cwd=os.path.join(ROOT, "verifiers", "go"), capture_output=True, text=True)
-        go = b if r.returncode == 0 else None
-        if go is None:
-            RUNTIMES["go"] = "go build failed: " + r.stderr[-300:]
-    if go:
-        RUNTIMES["go"] = shlex.split(go)
-    elif "go" not in RUNTIMES:
+        RUNTIMES["go"] = [b] if r.returncode == 0 else "go build failed: " + r.stderr[-300:]
+    else:
         RUNTIMES["go"] = "no OEVERIFY_GO and no go on PATH"
-    java = os.environ.get("OEVERIFY_JAVA")
-    if not java and shutil.which("javac"):
+    if os.environ.get("OEVERIFY_JAVA"):
+        RUNTIMES["java"] = os.environ["OEVERIFY_JAVA"].split()
+    elif shutil.which("javac"):
         out = os.path.join(d, "oej")
         r = subprocess.run(["javac", "-d", out, os.path.join(ROOT, "verifiers", "java", "OeVerify.java")], capture_output=True, text=True)
-        if r.returncode == 0:
-            java = f"{os.path.join(os.path.dirname(os.path.realpath(shutil.which('javac'))), 'java')} -cp {out} OeVerify"
-        else:
-            RUNTIMES["java"] = "javac failed: " + r.stderr[-300:]
-    if java:
-        RUNTIMES["java"] = shlex.split(java)
-    elif "java" not in RUNTIMES:
+        RUNTIMES["java"] = ([os.path.join(os.path.dirname(os.path.realpath(shutil.which("javac"))), "java"), "-cp", out, "OeVerify"]
+                            if r.returncode == 0 else "javac failed: " + r.stderr[-300:])
+    else:
         RUNTIMES["java"] = "no OEVERIFY_JAVA and no javac on PATH"
 
 

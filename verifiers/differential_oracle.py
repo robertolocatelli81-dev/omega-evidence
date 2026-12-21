@@ -706,7 +706,7 @@ def _main(tmp):
         print(f"  python verifier taken from OEVERIFY_PYTHONPATH={PY_CWD} (ablation)")
     go = os.environ.get("OEVERIFY_GO")
     if not go and shutil.which("go"):
-        b = os.path.join(tmp, "oeverify")
+        b = os.path.join(tmp, "oeverify.exe" if os.name == "nt" else "oeverify")
         if subprocess.run(["go", "build", "-o", b, "./cmd/oeverify"], cwd=os.path.join(HERE, "go"), capture_output=True).returncode == 0:
             go = b
     if go:
