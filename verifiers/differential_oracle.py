@@ -326,6 +326,10 @@ def build_cases(d):
         cases[nm] = (w, [], None)
         st_w = os.path.join(d, nm + "_trust.jsonl"); trust.TrustRegistry(st_w).trust("acme", sd["public_key_b64"])
         cases[nm + "-pinned"] = (w, ["--trust-store", st_w], None)
+    # 0.18.0: a record of the store whose action is not read may be a revocation; the four passed over it until 0.17.0 (trusted-signed)
+    for nm, act in (("list", {"action": ["revoke"]}), ("missing", {}), ("null", {"action": None}), ("misspelled", {"action": "Revoke"}), ("control", {"action": "revoke"})):
+        ta = mk("trust-action-" + nm); sign_declared(ta, idt); st_a = os.path.join(d, "trust_action_" + nm + ".jsonl"); trust.TrustRegistry(st_a).trust("acme", idt.public_key_b64)
+        Ledger(st_a).append(dict(act, signer_id="acme", reason="x")); cases["trust-action-" + nm] = (ta, ["--trust-store", st_a], None)
     return cases
 
 

@@ -257,15 +257,18 @@ class ChipRegistry:
             source = _crl_fetch.url_for_record(url)   # without query and fragment (0.14.1)
         except Exception as e:   # noqa: BLE001 - fail-closed
             return {"discovered": [], "reason": f"fetch failed: {_crl_fetch.reason(e)}"}
-        return self.ingest_candidates(data.get("candidates", []), source=source)
+        return self.ingest_candidates(data.get("candidates", []) if isinstance(data, dict) else data, source=source)
 
     def ingest_candidates(self, entries: List[Dict[str, Any]], source: str) -> Dict[str, Any]:
         """Record candidate classes from an already-fetched list (offline-testable).
         New vendors / technologies land here as UNVERIFIED; known/untrusted skipped."""
-        found = []
-        for e in entries:
-            cls = (e or {}).get("attestation_class", "")
-            if not cls or cls in UNTRUSTED_CLASSES or cls in self._services:
+        found, unreadable = [], 0
+        for e in entries if isinstance(entries, (list, tuple)) else [entries]:
+            cls = e.get("attestation_class") if isinstance(e, dict) else None
+            if not isinstance(cls, str) or not cls:
+                unreadable += 1
+                continue
+            if cls in UNTRUSTED_CLASSES or cls in self._services:
                 continue
             self._candidates[cls] = {"vendor": e.get("vendor", ""),
                                      "technology": e.get("technology", ""),
@@ -273,7 +276,7 @@ class ChipRegistry:
                                      "source": source, "seen_utc": _now(),
                                      "status": "UNVERIFIED"}
             found.append(cls)
-        return {"discovered": found,
+        return {"discovered": found, **({"unreadable": unreadable} if unreadable else {}),
                 "note": "UNVERIFIED candidates — a trusted-signed update is required "
                         "before any of these becomes known/trustworthy"}
 

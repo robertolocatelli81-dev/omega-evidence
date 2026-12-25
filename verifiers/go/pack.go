@@ -368,8 +368,8 @@ func trustState(path string) (map[string]*trustEntry, bool) {
 			return st, false
 		}
 		act, _ := str(d, "action")
-		if act != "trust" && act != "rotate" && act != "revoke" {
-			continue
+		if act != "trust" && act != "rotate" && act != "revoke" { // 0.18.0: it may be a revocation that is not read
+			return st, false
 		}
 		sid, sidOK := str(d, "signer_id")
 		pk, pkOK := str(d, "pubkey")

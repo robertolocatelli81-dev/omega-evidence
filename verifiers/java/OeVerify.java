@@ -484,7 +484,7 @@ public class OeVerify {
         Map<String, TrustEntry> st = new HashMap<>();
         for (Obj e : ledgerEntries(path, ok)) {
             Object d = e.vals.get("data"); if (!(d instanceof Obj)) { ok[0] = false; return st; } Obj dd = (Obj) d;   // council r2: malformed record = broken store
-            String act = str(dd, "action"); if (!"trust".equals(act) && !"rotate".equals(act) && !"revoke".equals(act)) continue;
+            String act = str(dd, "action"); if (!"trust".equals(act) && !"rotate".equals(act) && !"revoke".equals(act)) { ok[0] = false; return st; }   // 0.18.0: it may be a revocation that is not read
             String sid = str(dd, "signer_id"), pk = str(dd, "pubkey"), pq = str(dd, "pq_pubkey");
             if (sid == null || sid.isEmpty() || (!"revoke".equals(act) && (pk == null || pk.isEmpty())) || (dd.vals.containsKey("pq_pubkey") && (pq == null || pq.isEmpty()))) { ok[0] = false; return st; }
             if ("trust".equals(act)) { TrustEntry cur = st.get(sid); if (cur != null && cur.revoked) continue;

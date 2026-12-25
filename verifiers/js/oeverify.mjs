@@ -347,7 +347,7 @@ function trustState(path) {
   if (!ok) return { ok, st };
   for (const e of entries) {
     const d = e.data; if (!d || typeof d !== "object" || Array.isArray(d)) return { ok: false, st };   // council r2: malformed record = broken store
-    if (!["trust", "rotate", "revoke"].includes(d.action)) continue;
+    if (!["trust", "rotate", "revoke"].includes(d.action)) return { ok: false, st };   // 0.18.0: it may be a revocation that is not read
     const sid = d.signer_id;
     const badKey = (v) => typeof v !== "string" || !v;
     if (badKey(sid) || (d.action !== "revoke" && badKey(d.pubkey)) || ("pq_pubkey" in d && badKey(d.pq_pubkey))) return { ok: false, st };

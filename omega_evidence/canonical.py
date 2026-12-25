@@ -31,6 +31,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from ._nucleo.jsonio import _RecursionHeadroom
+
 
 # Reserved type-tag key. Safety does NOT rest on the key being unguessable:
 # ANY input dict that contains this key is rejected (see _reject_reserved), so a
@@ -93,9 +95,10 @@ def canonical_json(obj: Any, allow_tag: bool = False) -> bytes:
     (verifier side): the reserved type-tag key is a producer rule (a Python object must not forge the tag the encoder emits
     for Decimal etc.); in text no collision with a typed value is possible, and Go/Java/Node hash such a document as it is —
     the Python reference refused it, pack-sha3 FAIL alone (0.8.3 r5)."""
-    _reject_reserved(obj, allow_tag)
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
-                      ensure_ascii=True, allow_nan=False, default=_default).encode("utf-8")
+    with _RecursionHeadroom(512):   # the nesting of the profile: 0.18.0, the answer does not depend on how deep the caller is
+        _reject_reserved(obj, allow_tag)
+        return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=True, allow_nan=False, default=_default).encode("utf-8")
 
 
 def sha3(obj: Any, from_text: bool = False) -> str:

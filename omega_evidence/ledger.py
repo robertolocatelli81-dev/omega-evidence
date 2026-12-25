@@ -127,6 +127,7 @@ def read_input(path: str, limit: int = MAX_INPUT_BYTES) -> bytes:
         os.close(fd)
 
 
+from ._nucleo.jsonio import _RecursionHeadroom   # noqa: E402
 from .canonical import _SAFE_INT   # noqa: E402 — ±(2^53-1): ONE integer bound for the whole package (0.10.0; it was a second copy of the same number)
 _MAX_DEPTH = 512
 
@@ -218,7 +219,8 @@ def loads_bounded(text, **kw):
         text = text.decode("utf-8")
     if _nesting_depth(text) > _MAX_DEPTH:
         raise ValueError(f"json_too_deep: nesting exceeds {_MAX_DEPTH}")
-    return json.loads(text, **kw)
+    with _RecursionHeadroom(_MAX_DEPTH):   # 0.18.0: within the bound the answer does not depend on how deep the caller is
+        return json.loads(text, **kw)
 
 
 def loads_strict(text: str):
@@ -229,8 +231,9 @@ def loads_strict(text: str):
         raise ValueError(f"json_too_deep: nesting exceeds {_MAX_DEPTH}")
     if _has_lone_surrogate(text):
         raise ValueError("lone_surrogate: unpaired UTF-16 surrogate escape is outside the acceptance profile")
-    return json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,
-                      parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"JSON constant {c}")))
+    with _RecursionHeadroom(_MAX_DEPTH):
+        return json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,
+                          parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"JSON constant {c}")))
 
 
 def _check_portable(obj) -> None:
@@ -252,9 +255,8 @@ def _check_portable(obj) -> None:
 
 def _hash_entry(entry: Dict) -> str:
     d = {k: v for k, v in entry.items() if k != "self_hash"}
-    return hashlib.sha256(
-        json.dumps(d, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
+    with _RecursionHeadroom(_MAX_DEPTH):
+        return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 class Ledger:
@@ -590,6 +592,14 @@ def verify_text_reason(text: str, closed: bool = False) -> Tuple[bool, List[int]
         prev = sh if isinstance(sh, str) else prev
         n += 1
     return (not broken), bad, (first_reason[0] if first_reason else "")
+
+
+def kind_unreadable(data) -> bool:
+    """A ledger record whose `kind` is absent or not a non-empty string, so that what it records is not known (0.18.0). An
+    anchor (`pack.anchor_pack`) has no `kind` by design"""
+    if not isinstance(data, dict):
+        return True
+    return "anchored_pack_sha3" not in data if "kind" not in data else not isinstance(data["kind"], str) or not data["kind"]
 
 
 def entries_text(text: str) -> List[Dict]:

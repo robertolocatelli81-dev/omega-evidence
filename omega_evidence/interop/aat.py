@@ -81,7 +81,7 @@ import io
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from ..ledger import loads_bounded, read_input
+from ..ledger import kind_unreadable, loads_bounded, read_input
 from ..canonical import _SAFE_INT          # ±(2^53-1): ONE integer bound for the whole package (0.10.0, PREREG 2)
 
 
@@ -526,7 +526,9 @@ def from_omega(entries: List[Dict[str, Any]], agent_version: str, trust_level: s
             return sign_record(rec, private_key_pem)
         return rec
 
-    for e in entries:
+    for n, e in enumerate(entries):
+        if kind_unreadable(e):
+            raise ValueError(f"omega entry {n}: its kind cannot be read: refused, not left out")
         if e.get("kind") != "agent_governance_action":
             continue
         sid = e.get("session_id")
@@ -1282,6 +1284,8 @@ def completeness_statement(chain: List[Dict[str, Any]], as_of: Optional[str] = N
     of whoever signs it (§14.7): this function computes what the records given to it say, it cannot know what was withheld."""
     if not chain or not all(isinstance(r, dict) and isinstance(r.get("timestamp"), str) and "record_id" in r for r in chain):
         raise ValueError("cannot state completeness: empty chain or entries that are not records")
+    if any(not isinstance(r, dict) or not isinstance(r.get("session_id"), str) or not isinstance(r.get("agent_id"), str) for r in records or ()):
+        raise ValueError("cannot state completeness: a record that is not an object, or whose session_id or agent_id cannot be read")
     last = chain[-1]
     ts = _rfc3339(timestamp) if timestamp else last["timestamp"]
     detail: Dict[str, Any] = {"event": "completeness_statement", "scope": scope if scope is not None else {"session_ids": [last["session_id"]]},

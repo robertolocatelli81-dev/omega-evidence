@@ -82,8 +82,8 @@ class TrustRegistry:
         if not isinstance(d, dict):
             raise ValueError("trust store broken: entry data is not an object")
         act, sid = d.get("action"), d.get("signer_id")
-        if act not in ("trust", "rotate", "revoke"):
-            return
+        if act not in ("trust", "rotate", "revoke"):   # 0.18.0: passed over until 0.17.0, a revocation that is not read included
+            raise ValueError("trust store broken: a record whose action is not trust, rotate or revoke")
         if not isinstance(sid, str) or not sid:
             raise ValueError(f"trust store broken: {act} record without a string signer_id")
         if act in ("trust", "rotate") and (not isinstance(d.get("pubkey"), str) or not d["pubkey"]):

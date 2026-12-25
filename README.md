@@ -64,6 +64,8 @@ Rule (0.14.0, the same in the four verifiers):
   trust registry that binds this `signer_id` to this key and has not revoked it. `signer_id` is a label in the
   sidecar that the signature does not cover; only a registry binds it to the key. Until 0.13.0 `authenticated` was
   also true for the `signed` tier, i.e. for a signature by any key under any `signer_id` (measured 20/11/2026).
+- Every record of a trust registry has the `action` `trust`, `rotate` or `revoke`; one with another value, or without it, is a
+  broken store (0.18.0), as one with an unreadable `signer_id` or key already is: it may be a revocation that cannot be read.
 - A trust registry given (`--trust-store`, `trust_store=`) asks for an identity, so it requires a signature: a pack
   with no signature sidecar, or with a signature whose algorithm this verifier cannot check, is a FAIL, as with
   `--require-signed`. Until 0.13.0 both were exit 0 with no `trusted-signer` layer (measured 20/11/2026).
@@ -573,6 +575,18 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - **An unknown option of the JavaScript `verifyPack`** throws a `TypeError` that names it. Until 0.17.0 it was passed over: `requireSigend:
   true` on a pack without a signature answered `valid: true`. The command line already refused an unknown flag, and in Python an unknown
   argument is a `TypeError`; the Go and Java functions take their arguments by position.
+- **A trust registry record whose action cannot be read (security).** Until 0.17.0 the four verifiers passed over a record whose `action` is absent,
+  not a string or not one of the three: with `["revoke"]` or `"Revoke"` for a signer trusted before, its pack was still
+  `trusted-signed` (measured on 2026-12-25). It is a broken store now: `trusted-signer` FAIL. `TrustRegistry` has never written such a record.
+- **What was passed over in silence, in Python.** `aat.from_omega` left out an entry whose `kind` is absent or not a string: it raises, as for an action it
+  does not know (an anchor of `anchor_pack`, which has no `kind`, and an entry of another kind are left out as before).
+  `AgentEvidenceLog.stats` counts such entries (`kind_unreadable`) and is then not `all_consistent`. `aat.completeness_statement` raises on a record
+  that is not an object or has no readable `session_id` or `agent_id`, which its scope left out. `ChipRegistry.ingest_candidates` counts the
+  candidates without a readable class (`unreadable`); one that is not an object raised. The component count of `cra.sbom_evidence` is that of a
+  list: a string gave its length, a number raised, and a document nested past 512 levels is of `unknown` format on every Python.
+- **Nesting within the bound.** A pack or a ledger of at most 512 levels is read and hashed however deep in its own calls the caller is: an intact pack of 300
+  levels was a FAIL when `verify_pack` was called 800 calls deep (measured on 2026-12-25 with Python 3.9 to 3.14); from the top of
+  a program the answers were already the same on each.
 - **The day.** The keys, and the digest of a token's signature (SHA-224 before 2029-01-01, SHA-512/224 and SHA3-224 on no day), are judged on the day of
   `at_time`, else on today's. With `at_gen_time` it is today's: genTime is the word of the token, which who holds a broken key writes.
   An evidence record judges each archive time-stamp on the day of the following one (RFC 4998 §5.3), so a renewal made before
@@ -586,7 +600,7 @@ very function registered) the layer is reported present-but-unverifiable (never 
   token under a root added to that store is verified in 0.1 s.
 - **The common core** is omega-nucleo-comune 0.9.1 (commit 7500c14); the CI checks it against the signed tag. **A change for callers:** `reason`
   gains the words above.
-- `tests/test_tsa_keys_20261225.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
+- `tests/test_unreadable_entries_20261225.py` and `tests/test_tsa_keys_20261225.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
 
 ### 0.17.0 — Agent Audit Trail -04 … -12; Ed25519 keys of mixed order and R of small order; the common core (21 December 2026)
 

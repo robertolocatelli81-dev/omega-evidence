@@ -38,7 +38,7 @@ from enum import Enum
 from typing import Any, Dict, Optional
 
 from .canonical import sha3
-from .ledger import Ledger
+from .ledger import Ledger, kind_unreadable
 from .pack import build_pack
 
 
@@ -185,6 +185,8 @@ class AgentEvidenceLog:
         st = {"total": 0, "allow": 0, "deny": 0, "allow_with_approval": 0,
               "attestation_recorded": 0, "inconsistent": []}
         for d in self._ledger.entries():
+            if kind_unreadable(d):
+                st["kind_unreadable"] = st.get("kind_unreadable", 0) + 1
             if not isinstance(d, dict) or d.get("kind") != "agent_governance_action":   # r4: entries() no longer defaults a missing data to {}
                 continue
             st["total"] += 1
@@ -196,7 +198,7 @@ class AgentEvidenceLog:
                 st["attestation_recorded"] += 1
             if not d.get("consistent", True):
                 st["inconsistent"].append(d.get("record_id", d.get("timestamp_utc", "?")))
-        st["all_consistent"] = not st["inconsistent"]
+        st["all_consistent"] = not st["inconsistent"] and "kind_unreadable" not in st
         return st
 
     def evidence_pack(self) -> Dict[str, Any]:

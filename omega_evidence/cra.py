@@ -41,11 +41,11 @@ Self-contained: Python stdlib + this toolkit. Apache-2.0.
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from ._nucleo.jsonio import json_loads_bounded
 from .ledger import Ledger
 from .pack import build_pack
 
@@ -73,13 +73,13 @@ def _detect_format_and_count(raw: bytes):
     """Best-effort SBOM format + top-level component count. Honest: a count, not a
     validation. Recognises CycloneDX (`components`) and SPDX (`packages`)."""
     try:
-        doc = json.loads(raw)
+        doc = json_loads_bounded(raw)
     except ValueError:
         return "unknown", None
-    if "bomFormat" in doc or "components" in doc:
-        return "CycloneDX", len(doc.get("components", []))
-    if "spdxVersion" in doc or "packages" in doc:
-        return "SPDX", len(doc.get("packages", []))
+    for name, key, items in (("CycloneDX", "bomFormat", "components"), ("SPDX", "spdxVersion", "packages")):
+        if isinstance(doc, dict) and (key in doc or items in doc):
+            found = doc.get(items, [])
+            return name, len(found) if isinstance(found, list) else None   # not a list: not counted (0.18.0)
     return "unknown", None
 
 

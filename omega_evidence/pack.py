@@ -74,13 +74,13 @@ def _recomputed_digest(pack_path: str, what: str) -> str:
     from .ledger import loads_strict, read_input
     try:
         body = loads_strict(read_input(pack_path).decode("utf-8").strip(" \t\r\n"))
-    except (OSError, ValueError, RecursionError) as e:
+    except (OSError, ValueError, RecursionError) as e:   # classe-ok: C155 loads_strict refuses past 512 levels first, one answer from CPython 3.9 to 3.14
         raise ValueError(f"{what}: the pack cannot be read as the verifier reads it: {type(e).__name__}: {e}"[:300]) from None
     if not isinstance(body, dict):
         raise ValueError(f"{what}: the pack is not a JSON object")
     try:
         digest = sha3({k: v for k, v in body.items() if k != "pack_sha3"}, from_text=True)
-    except (ValueError, TypeError, RecursionError) as e:
+    except (ValueError, TypeError, RecursionError) as e:   # classe-ok: C155 at most 512 levels here, one answer from CPython 3.9 to 3.14
         raise ValueError(f"{what}: the pack body is not canonicalisable: {type(e).__name__}") from None
     if body.get("pack_sha3") != digest:
         raise ValueError(f"{what}: the declared pack_sha3 is not the digest of the pack body (stale or tampered); "
