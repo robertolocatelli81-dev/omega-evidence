@@ -436,6 +436,10 @@ error}`), `crl_fetch` (`{fetched: boolean, reason?: string, chain_certificates?:
 from 0.5.0 to 0.13.0. Anything else is a FAIL of the timestamp layer, `malformed sidecar: …`. The ledger profile is the cryptovalid one, so cryptovalid's five verifiers also
 accept omega-evidence ledgers unchanged (measured 16/09/2026).
 
+From JavaScript, `verifyPack(path, options)` takes the options `ledger`, `trustStore`, `expectPQ`, `requirePQ` and `requireSigned`.
+An option of another name, or options that are not an object, is the caller's error and throws a `TypeError` that names it (0.18.0): it is
+never a receipt.
+
 ```
 go run ./verifiers/go/cmd/oeverify -trust-store trust.jsonl -require-pq pack.json
 java verifiers/java/OeVerify.java pack.json -expect-pq-key <b64>
@@ -452,7 +456,8 @@ CA/PKI, not the official CSIRT/ENISA or TRACES channel, and not legal advice.
 The trust registry is TOFU: it proves a key was decided to be trusted and
 prevents silent key-swap, not the legal identity of the holder.
 Material signed by others: `interop.dsse` and `interop.sigstore` check a signature with the key the caller gives or
-the certificate the bundle carries, and RFC 3161 tokens against the caller's anchors. Without `trusted_root` they do not
+the certificate the bundle carries, and RFC 3161 tokens against the caller's anchors. A DSSE envelope of more than 100
+signatures is refused before any is checked (0.18.0; DSSE v1.0.2 sets no limit). Without `trusted_root` they do not
 build the certificate's chain to Fulcio or to GitHub's CA, do not read the identity in it, do not verify Rekor entries and
 do not apply the `validFor` window a trusted root gives each timestamp authority; every result of `verify_bundle` lists
 this under `not_verified`. With `trusted_root` (0.16.0) `verify_bundle` checks them; the trusted root is read as the caller
@@ -545,7 +550,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.18.0 — not released — security: the keys of a certificate path checked by openssl; an Ed25519 log key
+### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (25 December 2026)
 
 - **A path with a key that is too weak (security).** Until 0.17.0 openssl was given every certificate with `-auth_level 1`, which
   looks at no key of an RSA modulus of 1024 bits or of the curves secp256k1 and P-224. Measured on 2026-12-25 on 0.17.0 with OpenSSL
@@ -556,8 +561,18 @@ very function registered) the layer is reported present-but-unverifiable (never 
   certificates whose key is admitted, by rule 6 of omega-nucleo-comune's "A check by openssl" (`_nucleo/`): RSA of 1900 bits or more
   (below 3000 before 2029-01-01), ECDSA on P-256, P-384, P-521 and the brainpool r1 curves of those sizes, Ed25519, Ed448, ML-DSA,
   SLH-DSA of 192 and 256 bits. A refusal says "left out, key not admitted on <day>: <reasons>". A certificate of such a key beside the path
-  changes nothing by itself; openssl builds on the first certificate of the issuer's name and does not go back, so an
-  intermediate whose own issuer was left out can still hide another of its name: a refusal, never an acceptance.
+  changes nothing.
+- **Two certificates of one intermediate.** openssl builds on the first certificate with the issuer's name and does not go back: with
+  a cross-certificate of the TSA's intermediate, under a root the caller does not give, listed before the valid one, a valid token
+  was refused (0.17.0, both forms of `sid`; accepted in the other order). When the check fails, it is run again on each path up from
+  the signer by itself, in `timestamp.verify` and in the chain whose CRLs are asked: at most 32 certificates and 256 runs of openssl,
+  past which the refusal stands. An `x5c` is one path in one order (RFC 7515 §4.1.6), and `interop.sigstore` tries the orders since 0.16.0.
+- **At most 100 signatures in a DSSE envelope** (`interop.dsse.from_dsse`), as in cryptovalid-opencore: each one costs a check.
+- **Temporary folders on Windows** are of their owner alone from Python 3.9 on (`timestamp`, `interop.sdjwt`, `interop.sigstore`,
+  `chip_registry`): before Python 3.13 those of `tempfile` take the access list of the folder above.
+- **An unknown option of the JavaScript `verifyPack`** throws a `TypeError` that names it. Until 0.17.0 it was passed over: `requireSigend:
+  true` on a pack without a signature answered `valid: true`. The command line already refused an unknown flag, and in Python an unknown
+  argument is a `TypeError`; the Go and Java functions take their arguments by position.
 - **The day.** The keys, and the digest of a token's signature (SHA-224 before 2029-01-01, SHA-512/224 and SHA3-224 on no day), are judged on the day of
   `at_time`, else on today's. With `at_gen_time` it is today's: genTime is the word of the token, which who holds a broken key writes.
   An evidence record judges each archive time-stamp on the day of the following one (RFC 4998 §5.3), so a renewal made before
@@ -566,8 +581,9 @@ very function registered) the layer is reported present-but-unverifiable (never 
   refused, as `signing.verify_signature` does since 0.17.0. The other Ed25519 checks of the package go through that function already, and the Go, Java and
   JS verifiers have the same check since 0.17.0: nothing changes there.
 - **Time.** The search for the anchors of a `ca_file` took the square of its `-----BEGIN CERTIFICATE-----` lines when no END follows them; it is linear now.
-- **A large `ca_file` costs more the first time.** Every RSA modulus in it is tested once per process: the 148 certificates of
-  a Debian system store took 19 s on a loaded machine and 0.01 s the second time (2026-12-25). Give the roots of the TSA, not a system store.
+- **A `ca_file` of more than 8 certificates.** Only those a chain of this token can hold, by their names, are judged and given to openssl. To
+  judge an RSA modulus of 4096 bits took 0.2 s (2026-12-25): the 148 certificates of a Debian system store would take 15 s in all; a
+  token under a root added to that store is verified in 0.1 s.
 - **The common core** is omega-nucleo-comune 0.9.1 (commit 7500c14); the CI checks it against the signed tag. **A change for callers:** `reason`
   gains the words above.
 - `tests/test_tsa_keys_20261225.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.

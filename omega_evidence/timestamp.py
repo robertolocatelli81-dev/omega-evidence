@@ -43,6 +43,7 @@ every certificate of a token nobody had verified were asked, see `_crl_fetch`):
 from __future__ import annotations
 
 import base64
+import contextlib
 import binascii
 import calendar
 import datetime
@@ -50,11 +51,11 @@ import os
 import re
 import shutil
 import subprocess  # nosec B404 - fixed-arg openssl calls, no shell
-import tempfile
 from typing import Dict, List, Optional, Tuple
 
 from . import _crl_fetch, _tsa_keyid
 from ._nucleo import openssl as _nucleo_openssl
+from ._nucleo.files import private_tmpdir
 
 
 class CheckNotRun(OSError):
@@ -68,6 +69,17 @@ class CheckNotRun(OSError):
 def _not_run(what: str, e: BaseException) -> CheckNotRun:
     why = os.strerror(e.errno) if isinstance(getattr(e, "errno", None), int) else str(e)
     return CheckNotRun(f"{what}: {type(e).__name__}: {why}")
+
+
+@contextlib.contextmanager
+def private_folder():
+    """0.18.0: a temporary folder of its owner alone, removed at the end. Before Python 3.13 the one of tempfile takes, on Windows, the
+    access list of the folder above"""
+    d = private_tmpdir("oe-")
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def _rooted(path: str) -> bool:
@@ -166,7 +178,7 @@ def gen_time_of(tsr_b64: str, timeout: int = 15) -> Optional[int]:
     exe = _openssl_exe()
     if not exe or not isinstance(tsr_b64, str) or not tsr_b64:
         return None
-    d = tempfile.mkdtemp()
+    d = private_tmpdir("oe-")
     try:
         p = os.path.join(d, "t.tsr")
         raw = base64.b64decode(tsr_b64)
@@ -236,7 +248,7 @@ def stamp(digest_hex: str, tsa_url: str, timeout: int = 20) -> Dict:
     exe = _openssl_exe()
     if not exe:
         return {"anchored": False, "note": "openssl absent (RFC 3161 optional)"}
-    d = tempfile.mkdtemp()
+    d = private_tmpdir("oe-")
     try:
         tsq = os.path.join(d, "q.tsq")
         r = subprocess.run(  # nosec B603
@@ -291,7 +303,7 @@ def extract_validation_material(tsr_b64: str, fetch_crl: bool = False, timeout: 
     exe = _openssl_exe()
     if not exe:
         return {"available": False, "note": "openssl absent"}
-    d = tempfile.mkdtemp()
+    d = private_tmpdir("oe-")
     try:
         tsr = os.path.join(d, "t.tsr")
         with open(tsr, "wb") as fw:
@@ -357,16 +369,6 @@ def _pem_text(der: bytes) -> str:
     return _tsa_keyid._pem(der).decode("ascii")
 
 
-def _names_of(der: bytes) -> Tuple[bytes, bytes]:
-    """(issuer, subject) of a certificate, each as the DER of its Name; DerError when it is not read"""
-    cert = _tsa_keyid._items(_tsa_keyid._one(der, "certificate", 0x30), "certificate")
-    tbs = _tsa_keyid._items(cert[0][1], "tbsCertificate")
-    k = 1 if tbs[0][0] == 0xA0 else 0
-    if len(tbs) < k + 5:
-        raise _tsa_keyid.DerError("tbsCertificate: too short")
-    return _tsa_keyid._tlv(0x30, tbs[k + 2][1]), _tsa_keyid._tlv(0x30, tbs[k + 4][1])
-
-
 def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrusted: Optional[str], d: str,
                   timeout: int) -> Tuple[Optional[List[bytes]], str]:
     """Rule (b) of the module docstring, for a token `verify` has accepted under `ca_file`: ([signer, issuers...], "")
@@ -387,6 +389,7 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
         der = _tsa_keyid._first_pem_der(block.encode("ascii", "replace"))
         if der is not None and der not in pool and _tsa_keyid.key_problem(der, day) is None:
             pool.append(der)
+    ca_file = _tsa_keyid.nearby(exe, ca_file, pool, b"", os.path.join(d, "chain_near.pem"), timeout, _run_openssl, write)
     admitted_ca, _ = _tsa_keyid.admitted(exe, ca_file, day, os.path.join(d, "chain_ca.pem"), timeout, _run_openssl, write)
     if admitted_ca is None:
         return None, "no certificate of ca_file has a key admitted on " + day
@@ -408,40 +411,30 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
         cp = os.path.join(d, "chain_c.pem")
         write(cp, _tsa_keyid._pem(der))
 
-        def check(anchors: str) -> bool:
-            return _run_openssl([exe, "verify"] + _tsa_keyid.LOOSE + ["-CAfile", anchors, "-no-CApath", "-no-CAstore", "-untrusted",
-                                 pp] + purpose + [cp], capture_output=True, timeout=timeout).returncode == 0
-        if check(ca_file):
-            return True
-        some = _tsa_keyid.anchors_above(exe, cp, ca_file, ["-untrusted", pp], d, timeout, _run_openssl, write)
-        return some is not None and check(some)
-
-    def issued(issuer: bytes, subject: bytes) -> bool:
-        try:
-            if not _tsa_keyid.names_equal(_names_of(subject)[0], _names_of(issuer)[1]):
-                return False
-        except (ValueError, IndexError):
-            return False
-        ip, cp = os.path.join(d, "chain_i.pem"), os.path.join(d, "chain_s.pem")
-        write(ip, _tsa_keyid._pem(issuer))
-        write(cp, _tsa_keyid._pem(subject))
-        return _run_openssl([exe, "verify"] + _tsa_keyid.LOOSE + ["-partial_chain", "-trusted", ip, "-no-CApath", "-no-CAstore", cp],
-                            capture_output=True, timeout=timeout).returncode == 0
+        def attempt(path: List[bytes], run) -> bool:
+            def check(anchors: str) -> bool:
+                return run([exe, "verify"] + _tsa_keyid.LOOSE + ["-CAfile", anchors, "-no-CApath", "-no-CAstore", "-untrusted",
+                            pp] + purpose + [cp], capture_output=True, timeout=timeout).returncode == 0
+            write(pp, b"".join(_tsa_keyid._pem(c) for c in [der] + path))
+            if check(ca_file):
+                return True
+            some = _tsa_keyid.anchors_above(exe, cp, ca_file, ["-untrusted", pp], d, timeout, run, write)
+            return some is not None and check(some)
+        return attempt(pool, _run_openssl) or _tsa_keyid.another_path(exe, der, pool, [], d, timeout, _run_openssl, write, attempt)
     if not anchored(signer, ["-purpose", "timestampsign"]):
         return None, "the signer certificate does not verify under ca_file"
     chain, todo = [signer], [signer]
     while todo:
         cur = todo.pop()
         for cand in pool:
-            if cand not in chain and issued(cand, cur) and anchored(cand, []):
+            if cand not in chain and _tsa_keyid.certified(exe, cand, cur, [], d, timeout, _run_openssl, write) and anchored(cand, []):
                 chain.append(cand)
                 todo.append(cand)
     return chain, ""
 
 
-def _ts_anchors(exe: str, tsr: str, ca_file: str, untrusted_pem: bytes, when: Optional[int], d: str, timeout: int,
-                write) -> Optional[str]:
-    """_tsa_keyid.anchors_above for the signer certificate of a reply, its certificates as untrusted ones"""
+def _ts_signer(exe: str, tsr: str, untrusted_pem: bytes, d: str, timeout: int, write) -> Optional[Tuple[str, str]]:
+    """(the file of the signer certificate of a reply, the file of its certificates and the untrusted ones)"""
     tok, sp, pp, up = (os.path.join(d, n) for n in ("a_tok.der", "a_signer.pem", "a_given.pem", "a_below.pem"))
     kw = {"capture_output": True, "timeout": timeout}
     if _run_openssl([exe, "ts", "-reply", "-in", tsr, "-token_out", "-out", tok], **kw).returncode != 0:
@@ -451,8 +444,7 @@ def _ts_anchors(exe: str, tsr: str, ca_file: str, untrusted_pem: bytes, when: Op
     if _run_openssl([exe, "cms", "-verify", "-noverify", "-binary", "-inform", "DER", "-in", tok, "-signer", sp, "-out",
                      os.devnull] + (["-certfile", pp] if untrusted_pem else []), **kw).returncode != 0 or not os.path.exists(sp):
         return None
-    return _tsa_keyid.anchors_above(exe, sp, ca_file, ["-untrusted", up] + ([] if when is None else ["-attime", str(when)]), d,
-                                    timeout, _run_openssl, write)
+    return sp, up
 
 
 def _split_pem_certs(pem_text: str):
@@ -623,7 +615,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             return {"verified": False, "note": f"untrusted holds no PEM certificate: {untrusted}",
                     "reason": "untrusted file holds no PEM certificate"}
     try:
-        d = tempfile.mkdtemp()   # gettempdir() probes each candidate by writing a file there
+        d = private_tmpdir("oe-")   # gettempdir() probes each candidate by writing a file there
     except OSError as e:
         raise _not_run("cannot write a temporary file for openssl", OSError("no usable temporary directory")) from e
     try:
@@ -640,8 +632,10 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
         weak = _tsa_keyid.weak_signer_digest(raw, day)
         if weak is not None:
             return {"verified": False, "crypto_verified": False, "reason": weak}
+        near = _tsa_keyid.nearby(exe, ca_file, _tsa_keyid.reply_certificates(raw), untrusted_pem,
+                                 os.path.join(d, "near_ca.pem"), timeout, _run_openssl, _write)
         kept = _nucleo_openssl.token_with_admitted_certificates(raw, at=day)   # 0.18.0: every key of the path, rule 6 of the core
-        admitted_ca, left = _tsa_keyid.admitted(exe, ca_file, day, os.path.join(d, "admitted_ca.pem"), timeout, _run_openssl, _write)
+        admitted_ca, left = _tsa_keyid.admitted(exe, near, day, os.path.join(d, "admitted_ca.pem"), timeout, _run_openssl, _write)
         if kept is None or admitted_ca is None:
             return {"verified": False, "crypto_verified": False, "reason": _tsa_keyid.left_out(
                 "the token's certificates are not read" if kept is None else "ca_file holds no certificate to trust", day, left)}
@@ -683,22 +677,40 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             elif not imprint_ok:
                 out["reason"] = "message imprint differs from the expected digest"
             return out
+        at = [] if when is None else ["-attime", str(when)]
         opts: List[str] = []
         if untrusted is not None:
             up = os.path.join(d, "untrusted.pem")
             _write(up, untrusted_pem)
-            opts += ["-untrusted", up]
-        if when is not None:
-            opts += ["-attime", str(when)]
+            opts = ["-untrusted", up]
 
-        def ts_verify(anchors: str):   # LOOSE is -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
+        def ts_verify(anchors: str, tsr: str = tsr, opts: List[str] = opts, run=_run_openssl):   # LOOSE is -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
             # and -propquery "": OpenSSL 1.1.1 accepts SHA-1 at level 1 and does not know this option
-            return _run_openssl([exe, "ts", "-verify"] + _tsa_keyid.LOOSE + ["-in", tsr, "-digest",
-                                 expected_digest_hex.lower(), "-CAfile", anchors] + opts, capture_output=True, text=True, timeout=timeout)
+            return run([exe, "ts", "-verify"] + _tsa_keyid.LOOSE + ["-in", tsr, "-digest", expected_digest_hex.lower(),
+                        "-CAfile", anchors] + opts + at, capture_output=True, text=True, timeout=timeout)
         vr = ts_verify(ca_file)
-        if vr.returncode != 0:
-            some = _ts_anchors(exe, tsr, ca_file, untrusted_pem, when, d, timeout, _write)
+        signer = _ts_signer(exe, tsr, untrusted_pem, d, timeout, _write) if vr.returncode != 0 else None
+        if signer is not None:
+            some = _tsa_keyid.anchors_above(exe, signer[0], ca_file, ["-untrusted", signer[1]] + at, d, timeout, _run_openssl, _write)
             vr = ts_verify(some) if some else vr
+        if signer is not None and vr.returncode != 0:   # 0.18.0: the same check on each path up from the signer, by itself
+            with open(signer[0], "rb") as f:
+                cert = _tsa_keyid._first_pem_der(f.read())
+            bare, given = os.path.join(d, "bare.tsr"), ["-untrusted", os.path.join(d, "path.pem")]
+            _write(bare, _tsa_keyid.without_certificates(raw))
+            passed = []
+
+            def attempt(path: List[bytes], run) -> bool:
+                _write(given[1], b"".join(_tsa_keyid._pem(c) for c in [cert] + path))
+                r = ts_verify(ca_file, bare, given, run)
+                if r.returncode != 0:
+                    some = _tsa_keyid.anchors_above(exe, signer[0], ca_file, given + at, d, timeout, run, _write)
+                    r = ts_verify(some, bare, given, run) if some else r
+                passed.append(r)
+                return r.returncode == 0
+            if _tsa_keyid.another_path(exe, cert, _tsa_keyid.reply_certificates(raw) + _tsa_keyid.pem_ders(untrusted_pem), at, d,
+                                       timeout, _run_openssl, _write, attempt):
+                vr = passed[-1]
         vtext = (vr.stdout or "") + (vr.stderr or "")
         crypto_ok = vr.returncode == 0 and "Verification: OK" in vtext
         granted, imprint_hex = _reply_facts(exe, tsr, timeout, run=_run_openssl)

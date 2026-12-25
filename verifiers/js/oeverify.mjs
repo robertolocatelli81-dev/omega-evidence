@@ -371,7 +371,17 @@ function internalError(layers, e) {
   const r = finish(ls, false, false, false);
   return { ...r, authenticated: false, pq_protected: false };
 }
+// An option this verifier does not have, or options that are not an object of names, is the caller's error (TypeError), outside the
+// guard below: passed over in silence, a name written wrongly gave a verdict wider than the one asked for
+function knownOptions(opts, known) {
+  if (Object.prototype.toString.call(opts) !== "[object Object]") throw new TypeError("the options must be an object of names (" + known.join(", ") + ")");
+  const names = Reflect.ownKeys(opts);
+  for (const k in opts) names.push(k);   // the inherited ones too: they would be read
+  for (const k of names) if (!known.includes(k)) throw new TypeError("unknown option " + String(k) + " (this verifier takes " + known.join(", ") + ")");
+}
+const PACK_OPTIONS = ["ledger", "trustStore", "expectPQ", "requirePQ", "requireSigned"];
 export function verifyPack(packPath, opts = {}) {
+  knownOptions(opts, PACK_OPTIONS);
   const layers = [];
   try { return verifyPackIn(layers, packPath, opts); } catch (e) { return internalError(layers, e); }
 }

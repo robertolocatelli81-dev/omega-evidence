@@ -90,7 +90,6 @@ import itertools
 import json
 import os
 import re
-import tempfile
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -769,7 +768,7 @@ def _check_token(tok: str, imprint: str, tsas: List[Dict[str, Any]], timeout: in
         tsa, below = pair
         if tsa["certs"][-1].subject != tsa["certs"][-1].issuer:
             raise _NotHere("the authority's trust anchor is not self-signed, which is not checked here")
-        with tempfile.TemporaryDirectory() as d:
+        with timestamp.private_folder() as d:
             roots = _write(os.path.join(d, "root.pem"), [tsa["anchor"]])
             rest = _write(os.path.join(d, "rest.pem"), below) if below else None
             v = timestamp.verify(tok, imprint, timeout=timeout, ca_file=roots, untrusted=rest, at_gen_time=True)
@@ -813,7 +812,7 @@ def _check_chain(leaf_der: bytes, cas: List[Dict[str, Any]], times: List[int], t
     if not times:
         raise _NotHere("no verified time of signing to check the chain at")
     exe = _openssl()
-    with tempfile.TemporaryDirectory() as d:
+    with timestamp.private_folder() as d:
         leaf = _write(os.path.join(d, "leaf.pem"), [leaf_der])
         for t in times:
             day = _tsa_keyid.day_of(t)   # the verified time is a proof of existence: every key is judged on its day (0.18.0)

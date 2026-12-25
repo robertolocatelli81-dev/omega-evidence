@@ -727,16 +727,16 @@ class TestCrlCaptureClosedRule(unittest.TestCase):
         """fails on 9c55515 (the loopback URL of `evil` was asked). The token carries int beside evil, sib and fakeint:
         the two distribution points of tsa and int are asked, at the public address, and their CRLs kept."""
         kw = dict(fetch_crl=True, ca_file=self.root, expected_digest_hex=self.digest)
-        # with the forged copy of the issuer met first, openssl does not build the chain: not verified, nothing asked
-        m = self._material("tsa", ["fakeint", "evil", "sib", "int"], **kw)
-        self.assertEqual((m["token_verified"], m["crls_b64"], m["crl_fetch"]["fetched"], self.connected), (False, [], False, []))
-        m = self._material("tsa", ["int", "fakeint", "evil", "sib", "int2"], **kw)
-        self.assertIs(m["token_verified"], True)
-        self.assertNotIn("note", m)
-        self.assertEqual(m["crl_fetch"], {"fetched": True, "chain_certificates": 2})
-        self.assertEqual(self.internal.hits, [])
-        self.assertEqual(sorted(self.connected), [(self.PUBLIC, 80), (self.PUBLIC, 80)])
-        self.assertEqual(sorted(h[1] for h in self.crl_server.hits), ["/int.crl", "/root.crl"])
+        # 0.18.0: the forged copy of the issuer met first no longer hides the true one
+        for order in (["fakeint", "evil", "sib", "int"], ["int", "fakeint", "evil", "sib", "int2"]):
+            del self.connected[:], self.crl_server.hits[:]
+            m = self._material("tsa", order, **kw)
+            self.assertIs(m["token_verified"], True, order)
+            self.assertNotIn("note", m)
+            self.assertEqual(m["crl_fetch"], {"fetched": True, "chain_certificates": 2})
+            self.assertEqual(self.internal.hits, [])
+            self.assertEqual(sorted(self.connected), [(self.PUBLIC, 80), (self.PUBLIC, 80)])
+            self.assertEqual(sorted(h[1] for h in self.crl_server.hits), ["/int.crl", "/root.crl"])
         self.assertEqual({h[2] for h in self.crl_server.hits}, {"crl.example.test"})
         self.assertEqual(m["crls_b64"], [
             {"url": "http://crl.example.test/int.crl", "crl_b64": base64.b64encode(self.int_crl).decode(), "bytes": len(self.int_crl)},

@@ -196,30 +196,85 @@ def admitted(exe: str, path: str, day: str, out: str, timeout: int, run: Callabl
     when every key is admitted on `day`; else `out`, written with the others; None when nothing can be given so"""
     with open(path, "rb") as f:
         pem = f.read()
-    kept, left = _nucleo_openssl.admitted_certificates(pem, at=day)
+    if not _nucleo_openssl.admitted_certificates(pem, at=day)[1]:
+        return path, []
+    # the certificates are those openssl reads in the file, and none when it cannot load one of its blocks: the core reads no
+    # file that holds another block
+    ders = _loaded(exe, path, timeout, run)
+    if not ders:
+        return None, ["not_read"]
+    problems = [key_problem(c, day) for c in ders]
+    left = [p for p in problems if p]
     if not left:
         return path, []
-    if not kept or "not_read" in left:
-        # a block the core does not read, or a file that is not certificates alone: the certificates are those openssl
-        # reads in it, and none when it cannot load one of its blocks
-        r = run([exe, "crl2pkcs7", "-nocrl", "-certfile", path, "-outform", "DER"], capture_output=True, timeout=timeout)
-        try:
-            sd = _items(_one(_items(_one(r.stdout or b"", "ContentInfo", 0x30), "ContentInfo")[1][1], "SignedData", 0x30), "SignedData")
-            ders = [_tlv(t, v) for tag, val in sd[3:] if tag == 0xA0 for t, v in _items(val, "certificates")] if r.returncode == 0 else []
-        except (DerError, IndexError):
-            ders = []
-        if not ders:
-            return None, ["not_read"]
-        problems = [key_problem(c, day) for c in ders]
-        left = [p for p in problems if p]
-        if not left:
-            return path, []
-        # openssl's trust settings (x509 -addreject): a subset would drop a refusal
-        kept = b"" if b"-----BEGIN TRUSTED CERTIFICATE-----" in pem else b"".join(_pem(c) for c, p in zip(ders, problems) if not p)
+    # openssl's trust settings (x509 -addreject): a subset would drop a refusal
+    kept = b"" if b"-----BEGIN TRUSTED CERTIFICATE-----" in pem else b"".join(_pem(c) for c, p in zip(ders, problems) if not p)
     if not kept:
         return None, left
     write(out, kept)
     return out, left
+
+
+FEW = 8   # certificates of a file judged without looking at their names first
+
+
+def _names_of(der: bytes) -> Tuple[bytes, bytes]:
+    """(issuer, subject) of a certificate, each as the DER of its Name; DerError or IndexError when it is not read"""
+    cert = _items(_one(der, "certificate", 0x30), "certificate")
+    tbs = _items(cert[0][1], "tbsCertificate")
+    k = 1 if tbs[0][0] == 0xA0 else 0
+    return _tlv(0x30, tbs[k + 2][1]), _tlv(0x30, tbs[k + 4][1])
+
+
+def pem_ders(pem: bytes) -> List[bytes]:
+    """the certificates (DER) of a PEM file, those with openssl's trust settings and those not in base64 left out"""
+    out = []
+    for block in _pem_blocks(pem):
+        try:
+            if not block.startswith(b"-----BEGIN TRUSTED"):
+                out.append(base64.b64decode(b"".join(block.split(b"\n")[1:-1]).translate(None, b" \t\r"), validate=True))
+        except ValueError:
+            pass   # openssl does not read it either
+    return out
+
+
+def nearby(exe: str, path: str, below: List[bytes], untrusted_pem: bytes, out: str, timeout: int, run: Callable,
+           write: Callable[[str, bytes], None]) -> str:
+    """0.18.0: the file of the certificates of `path` that a chain from one of `below` (DER) or of `untrusted_pem` can hold: those with its name,
+    with the name of its issuer, and so on up. To judge an RSA modulus of 4096 bits takes tenths of a second, a system store has
+    dozens. `path` itself when it is short, when openssl does not load the whole of it, or when a name is not read; with
+    none that a chain can hold, its first ones, for openssl to refuse"""
+    with open(path, "rb") as f:
+        pem = f.read()
+    given = pem_ders(untrusted_pem)
+    if pem.count(b"-----BEGIN") <= FEW or b"-----BEGIN TRUSTED" in pem or untrusted_pem.count(b"-----BEGIN") != len(given):
+        return path
+    ders = _loaded(exe, path, timeout, run)
+    try:
+        names = [tuple(map(_name_canon, _names_of(c))) for c in ders]
+        wanted = {n for c in below + given for n in map(_name_canon, _names_of(c))}
+    except (ValueError, IndexError):   # DerError included
+        return path
+    while True:
+        more = {issuer for issuer, subject in names if subject in wanted} - wanted
+        if not more:
+            break
+        wanted |= more
+    some = [c for c, (_, subject) in zip(ders, names) if subject in wanted] or ders[:FEW]
+    if not some:
+        return path
+    write(out, b"".join(_pem(c) for c in some))
+    return out
+
+
+def _loaded(exe: str, path: str, timeout: int, run: Callable) -> List[bytes]:
+    """the certificates (DER) openssl reads in a PEM file; none when it cannot load one of its blocks"""
+    r = run([exe, "crl2pkcs7", "-nocrl", "-certfile", path, "-outform", "DER"], capture_output=True, timeout=timeout)
+    try:
+        sd = _items(_one(_items(_one(r.stdout or b"", "ContentInfo", 0x30), "ContentInfo")[1][1], "SignedData", 0x30), "SignedData")
+        return [_tlv(t, v) for tag, val in sd[3:] if tag == 0xA0 for t, v in _items(val, "certificates")] if r.returncode == 0 else []
+    except (DerError, IndexError):
+        return []   # classe-ok: C9 admitted answers not_read, nearby gives the file as it is
 
 
 def left_out(why: str, day: str, left: List[str]) -> str:
@@ -382,6 +437,25 @@ def _general_names_equal(a: tuple, b: tuple) -> bool:
     return names_equal(a[1], b[1]) if a[0] == 0xA4 else a[1] == b[1]
 
 
+def reply_certificates(reply: bytes) -> List[bytes]:
+    """the certificates (DER) of the token of a TimeStampResp; none when it is not read"""
+    try:
+        token = _items(_one(reply, "TimeStampResp", 0x30), "TimeStampResp")[1][1]
+        sd = _items(_one(_items(token, "ContentInfo")[1][1], "SignedData", 0x30), "SignedData")
+        return [_tlv(t, v) for tag, val in sd[3:] if tag == 0xA0 for t, v in _items(val, "certificates") if t == 0x30]
+    except (DerError, IndexError):
+        return []   # classe-ok: C9 a token not read is refused by token_with_admitted_certificates
+
+
+def without_certificates(reply: bytes) -> bytes:
+    """the TimeStampResp with no certificate in its token (the field is under no signature, RFC 5652 §5.1)"""
+    status, token = _items(_one(reply, "TimeStampResp", 0x30), "TimeStampResp")
+    oid, content = _items(token[1], "ContentInfo")
+    sd = _items(_one(content[1], "SignedData", 0x30), "SignedData")
+    sd = b"".join(_tlv(t, v) for t, v in sd if t != 0xA0)
+    return _tlv(0x30, _tlv(*status) + _tlv(0x30, _tlv(*oid) + _tlv(0xA0, _tlv(0x30, sd))))
+
+
 def _attributes_and_tsa(facts: Dict, signer_der: bytes) -> Optional[str]:
     """steps (2) and (3): None when they hold, else why not"""
     si, tst = facts["signer_info"], facts["tst_info"]
@@ -477,6 +551,64 @@ def signer(exe: str, facts: Dict, tmp: str, timeout: int, run: Callable,
     return None
 
 
+def _pem_blocks(pem: bytes) -> List[bytes]:
+    """the PEM blocks that open as a certificate, each up to the next END. 0.18.0: nothing is looked for after the last END (from
+    each BEGIN line without one the search went to the end of the file)"""
+    last = max((m.end() for m in re.finditer(rb"-----END [A-Z0-9 ]+-----", pem)), default=0)
+    return re.findall(rb"(?m)^-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----[ \t\r]*\n.*?-----END [A-Z0-9 ]+-----", pem[:last], re.S)
+
+
+SEARCH_CERTIFICATES, SEARCH_CALLS = 32, 256   # of one search for another path: the certificates looked at, the runs of openssl
+
+
+def certified(exe: str, issuer: bytes, subject: bytes, opts: List[str], tmp: str, timeout: int, run: Callable,
+              write: Callable[[str, bytes], None]) -> bool:
+    """`issuer` has the name `subject` (both DER) gives to its issuer, and its key signed it, by openssl"""
+    try:
+        if not names_equal(_names_of(subject)[0], _names_of(issuer)[1]):
+            return False
+    except (ValueError, IndexError):
+        return False
+    ip, sp = os.path.join(tmp, "link_issuer.pem"), os.path.join(tmp, "link_subject.pem")
+    write(ip, _pem(issuer))
+    write(sp, _pem(subject))
+    return run([exe, "verify"] + LOOSE + ["-partial_chain", "-trusted", ip, "-no-CApath", "-no-CAstore"] + opts + [sp],
+               capture_output=True, timeout=timeout).returncode == 0
+
+
+def another_path(exe: str, cert: bytes, pool: List[bytes], opts: List[str], tmp: str, timeout: int, run: Callable,
+                 write: Callable[[str, bytes], None], check: Callable[[List[bytes], Callable], bool]) -> bool:
+    """0.18.0: whether `check` takes one of the paths up from `cert` through the untrusted certificates `pool` (DER), each path
+    given alone, the shortest first. openssl builds a chain on the first untrusted certificate with the issuer's name and does
+    not go back: a cross-certificate under a root that is not given, or was left out for its key, hid the valid path beside it
+    in one order of the two. Nothing is trusted here: `check(path, run)` is the caller's whole check, run again. At most
+    SEARCH_CERTIFICATES certificates and SEARCH_CALLS runs of openssl; past them False, the refusal there was"""
+    calls = iter(range(SEARCH_CALLS))
+
+    def one(*a, **k):
+        if next(calls, None) is None:
+            raise _Enough
+        return run(*a, **k)
+    pool = [c for c in dict.fromkeys(pool) if c != cert][:SEARCH_CERTIFICATES]
+    issuers: Dict[bytes, List[bytes]] = {}
+    paths: List[List[bytes]] = [[]]   # grows while it is read
+    try:
+        for path in paths:
+            if check(path, one):
+                return True
+            top = path[-1] if path else cert
+            if top not in issuers:
+                issuers[top] = [c for c in pool if c != top and certified(exe, c, top, opts, tmp, timeout, one, write)]
+            paths += [path + [c] for c in issuers[top] if c not in path]
+    except _Enough:
+        pass
+    return False
+
+
+class _Enough(Exception):
+    """SEARCH_CALLS runs of openssl made"""
+
+
 ANCHOR_PATHS = 256   # the paths anchors_above tries, at most: cross-signed CAs multiply them
 
 
@@ -492,9 +624,7 @@ def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, 
             pem = f.read()
     except OSError:
         return None   # openssl read it already, and said so
-    # 0.18.0: nothing is looked for after the last END (from each BEGIN line without one the search went to the end of the file)
-    last = max((m.end() for m in re.finditer(rb"-----END [A-Z0-9 ]+-----", pem)), default=0)
-    pems = re.findall(rb"(?m)^-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----[ \t\r]*\n.*?-----END [A-Z0-9 ]+-----", pem[:last], re.S)
+    pems = _pem_blocks(pem)
     if len(pems) < 2 or any(c.startswith(b"-----BEGIN TRUSTED") for c in pems):
         return None   # openssl's trust settings (x509 -addreject) are read with the whole file: a subset would drop a refusal
 
@@ -539,17 +669,22 @@ def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, tim
         return why
     sp, up = os.path.join(tmp, "ski_signer2.pem"), os.path.join(tmp, "ski_untrusted.pem")
     write(sp, _pem(signer_der))
-    write(up, b"".join(_pem(c) for c in facts["certificates"]) + untrusted_pem)
     when = [] if at_time is None else ["-attime", str(at_time)]
 
-    def verify(anchors: str):   # LOOSE (0.16.0): no certificate of the chain signed with MD5 or SHA-1
-        return run([exe, "verify"] + LOOSE + ["-purpose", "timestampsign", "-CAfile", anchors, "-no-CApath",
-                    "-no-CAstore", "-untrusted", up] + when + [sp], capture_output=True, timeout=timeout)
-    p = verify(ca_file)
-    if p.returncode != 0:
-        some = anchors_above(exe, sp, ca_file, ["-untrusted", up] + when, tmp, timeout, run, write)
-        p = verify(some) if some else p
-    if p.returncode != 0:
+    def attempt(untrusted: bytes, run: Callable):
+        def verify(anchors: str):   # LOOSE (0.16.0): no certificate of the chain signed with MD5 or SHA-1
+            return run([exe, "verify"] + LOOSE + ["-purpose", "timestampsign", "-CAfile", anchors, "-no-CApath",
+                        "-no-CAstore", "-untrusted", up] + when + [sp], capture_output=True, timeout=timeout)
+        write(up, untrusted)
+        p = verify(ca_file)
+        if p.returncode != 0:
+            some = anchors_above(exe, sp, ca_file, ["-untrusted", up] + when, tmp, timeout, run, write)
+            p = verify(some) if some else p
+        return p
+    p = attempt(b"".join(_pem(c) for c in facts["certificates"]) + untrusted_pem, run)
+    if p.returncode != 0 and not another_path(
+            exe, signer_der, facts["certificates"] + pem_ders(untrusted_pem), when, tmp, timeout, run, write,
+            lambda path, run: attempt(b"".join(_pem(c) for c in [signer_der] + path), run).returncode == 0):
         lines = [ln for ln in (p.stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
         # "error 10 at 0 depth lookup: certificate has expired" says why; the line after it only "verification failed"
         named = [m.group(1) for m in (re.match(r"error \d+ at \d+ depth lookup: *(.+)", ln.strip()) for ln in lines) if m]

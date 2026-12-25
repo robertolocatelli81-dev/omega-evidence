@@ -7,6 +7,7 @@ class names): the refused cases of TsaKeys, X5cKeys and SigstoreKeys were accept
 time grew with the square of its BEGIN lines."""
 import base64
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -38,9 +39,13 @@ R2048 = GOOD["RSA 2048"]
 class Path:
     """a root, an intermediate and a TSA, each with a key of its kind; the token carries the intermediate"""
 
-    def __init__(self, td, root=P256, sub=P256, tsa=P256):
+    def __init__(self, td, root=P256, sub=P256, tsa=P256, ids=True):
         self.lab = K.Lab(tempfile.mkdtemp(dir=td), "x")   # its configuration files; its certificates are replaced here
         j = self.j = self.lab.j
+        if not ids:                                       # nothing but the name says which certificate is the issuer's
+            ext = re.sub(r"(?m)^authorityKeyIdentifier.*\n", "", read(j("ext.cnf")).decode())
+            with open(j("ext.cnf"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(re.sub(r"(?m)^(\[ v3_\w+ \])$", r"\1\nauthorityKeyIdentifier = none", ext))
         above = None
         for name, (alg, opt), ext in (("root", root, "v3_ca"), ("ca", sub, "v3_ca"), ("tsa", tsa, "v3_tsa")):
             K._run(K.EXE, "genpkey", "-algorithm", alg, "-pkeyopt", opt, *(["-pkeyopt", "ec_param_enc:named_curve"] if alg == "ec" else []),
@@ -91,6 +96,15 @@ class Base(unittest.TestCase):
         return p
 
 
+def cross(path, by, name="cross", subject="x-ca", days="3"):
+    """a certificate for the key of the intermediate of `path`, by the root of `by`, as DER"""
+    j = path.j
+    K._run(K.EXE, "req", "-new", "-key", j("ca.key"), "-out", j(name + ".csr"), "-subj", "/CN=" + subject, "-config", j("req.cnf"))
+    K._run(K.EXE, "x509", "-req", "-in", j(name + ".csr"), "-CA", by.j("root.crt"), "-CAkey", by.j("root.key"), "-set_serial", "21",
+           "-sha256", "-days", days, "-extfile", j("ext.cnf"), "-extensions", "v3_ca", "-out", j(name + ".crt"))
+    return KI._first_pem_der(read(j(name + ".crt")))
+
+
 @unittest.skipUnless(K.EXE, "needs openssl")
 class TsaKeys(Base):
     def check(self, path, ca, want, change=lambda t: t, says="", **kw):
@@ -120,6 +134,98 @@ class TsaKeys(Base):
         self.check(p, root, True, change=lambda t: with_certificates(t, certificates(t) + extra))
         for ca in (root + weak, weak + root):
             self.check(p, ca, True)
+
+    def test_two_certificates_of_one_intermediate(self):
+        """a cross-certificate under a root that is not given, or whose key is not admitted, beside the valid one: each order, in the
+        token, in the untrusted file, and with a third certificate that the two others certify in a circle. In 0.17.0 openssl
+        followed the first alone (refused when the root was not given; with the weak root given it was the valid path)"""
+        for ids in (True, False):
+            with self.subTest(key_identifiers=ids):
+                self.two_certificates(*(Path(self.td, root=r, ids=ids) for r in (P256, P256, WEAK["RSA 1024"])))
+
+    def two_certificates(self, p, other, weak):
+        root, another = read(p.j("root.crt")), read(Path(self.td).j("root.crt"))    # of one name
+        for by, ca in ((other, root), (other, another + root), (other, root + another), (weak, root + read(weak.j("root.crt")))):
+            c = cross(p, by)
+            self.check(p, ca, True, change=lambda t: with_certificates(t, [c] + certificates(t)))
+            self.check(p, ca, True, change=lambda t: with_certificates(t, certificates(t) + [c]))
+            tsa, good = (KI._first_pem_der(read(p.j(n))) for n in ("tsa.crt", "ca.crt"))
+            for held in ([tsa, c, good], [good, c, tsa], [c, good]):
+                self.check(p, ca, True, change=lambda t: with_certificates(t, [tsa]), untrusted=self.file("u.pem", b"".join(map(KI._pem, held))))
+            self.check(p, read(by.j("root.crt")), by is other, change=lambda t: with_certificates(t, [good] + certificates(t) + [c]))
+            self.check(p, read(Path(self.td).j("root.crt")), False, change=lambda t: with_certificates(t, [c] + certificates(t)))
+        K._run(K.EXE, "req", "-new", "-x509", "-key", p.j("ca.key"), "-out", p.j("ring0.crt"), "-subj", "/CN=x-ring", "-days", "2",
+               "-config", p.j("req.cnf"), "-extensions", "v3_ca")
+        ring = Path.__new__(Path)
+        ring.j = lambda n: p.j({"root.crt": "ring0.crt", "root.key": "ca.key"}.get(n, n))
+        a = cross(p, ring, "a")                                     # x-ca, by x-ring
+        ring.j = lambda n: p.j({"root.crt": "a.crt", "root.key": "ca.key"}.get(n, n))
+        b = cross(p, ring, "b", "x-ring")                           # x-ring, by x-ca
+        self.check(p, root, True, change=lambda t: with_certificates(t, [a, b] + certificates(t)))
+
+    def test_the_search_for_a_path_has_an_end(self):
+        """as many certificates of one name as an attacker likes: the runs of openssl are counted, and the refusal stays"""
+        p, other = Path(self.td), Path(self.td)
+        many = [cross(p, other, days=str(3 + n)) for n in range(KI.SEARCH_CERTIFICATES)]
+        good = KI._first_pem_der(read(p.j("ca.crt")))
+        tsa = KI._first_pem_der(read(p.j("tsa.crt")))
+        for pool, want in ((many[1:] + [good], True), (many + [good], False)):
+            self.check(p, read(p.j("root.crt")), want, change=lambda t: with_certificates(t, [tsa] + pool))
+        self.assertEqual((KI.SEARCH_CERTIFICATES, KI.SEARCH_CALLS), (32, 256))
+        self.assertEqual(KI.reply_certificates(b"0\0"), [])
+        runs = []
+
+        def run(*a, **k):
+            runs.append(a)
+            return subprocess.run(*a, **k)
+
+        def write(path, data):
+            with open(path, "wb") as f:
+                f.write(data)
+        def no(path, run):  # noqa: E306
+            run([K.EXE, "version"], capture_output=True)
+            return False
+        self.assertIs(KI.another_path(K.EXE, many[0], [good] + many, [], self.td, 15, run, write, no), False)
+        few = len(runs)
+        for issuer in (tsa, b"0\0"):                                  # of another name, or not read: openssl is not asked
+            self.assertIs(KI.certified(K.EXE, issuer, good, [], self.td, 15, run, write), False)
+        self.assertEqual(len(runs), few)
+        with mock.patch.object(KI, "certified", return_value=True):   # each certifies each: the paths have no end
+            self.assertIs(KI.another_path(K.EXE, tsa, many, [], self.td, 15, run, write, no), False)
+        self.assertEqual((few < 100, len(runs) - few), (True, KI.SEARCH_CALLS))
+
+    def test_a_long_file_of_anchors(self):
+        """only the certificates a chain can hold are judged; a file openssl does not load is refused as before"""
+        p, noise = Path(self.td), Path(self.td)
+        others = b"".join(KI._pem(cross(noise, noise, subject="other %d" % n)) for n in range(KI.FEW - 1))
+        K._run(K.EXE, "req", "-new", "-x509", "-key", noise.j("ca.key"), "-out", noise.j("stranger.crt"), "-subj", "/CN=stranger", "-days", "2",
+               "-config", noise.j("req.cnf"), "-extensions", "v3_ca")
+        others += read(noise.j("stranger.crt"))                       # a root of a name no chain here holds
+        root, seen, real = read(p.j("root.crt")), [], KI._nucleo_openssl.admitted_certificates
+
+        def judged(pem, *, at):
+            seen.append(pem.count(b"-----BEGIN"))
+            return real(pem, at=at)
+        with mock.patch.object(KI._nucleo_openssl, "admitted_certificates", judged):
+            for ca, want in ((root + others, True), (others + root, True), (others + others, False), (others + read(noise.j("root.crt")), False)):
+                seen.clear()
+                self.check(p, ca, want)
+                self.assertEqual(max(seen), KI.FEW if ca == others + others else 1)
+            self.check(p, others + root + b"-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n", False)
+            u = self.file("u.pem", KI._pem(certificates(p.lab.tsr())[-1]) + b"-----BEGIN X509 CRL-----\nMAA=\n-----END X509 CRL-----\n")
+            seen.clear()
+            self.check(p, read(p.j("ca.crt")) + others + root, True,
+                       change=lambda t: with_certificates(t, [KI._first_pem_der(read(p.j("tsa.crt")))]))
+            self.assertEqual(max(seen), 2)                            # the intermediate, then the root above it
+            seen.clear()
+            T.verify(base64.b64encode(p.lab.tsr()).decode(), K.DIGEST, ca_file=self.file("ca.pem", root + others), untrusted=u)
+            self.assertIn(KI.FEW + 1, seen)                           # a block not read in the untrusted file: the whole file is judged
+            seen.clear()
+            with mock.patch.object(KI, "_names_of", side_effect=ValueError):   # nor a name
+                self.check(p, root + others, True)
+            self.assertEqual(max(seen), KI.FEW + 1)
+        K._run(K.EXE, "x509", "-in", p.j("root.crt"), "-addreject", "timeStamping", "-trustout", "-out", p.j("no.crt"))
+        self.check(p, read(p.j("no.crt")) + others, False)            # openssl's trust settings are kept
 
     def test_untrusted_certificates(self):
         """a file of untrusted certificates with the name of the ca_file, and a certificate to leave out in each: the file made of
@@ -217,6 +323,42 @@ class TsaKeys(Base):
                 m = T.extract_validation_material(b64, fetch_crl=True, ca_file=self.file("ca.pem", read(j("root.crt"))),
                                                   expected_digest_hex=K.DIGEST)
             self.assertEqual((m["token_verified"], m["crl_fetch"].get("chain_certificates")), (True, want), m["crl_fetch"])
+            weak = Path(self.td, *[WEAK["RSA 1024"]] * 3)           # the day changes between the two checks: nothing to trust
+            with open(j("in.der"), "rb") as f:
+                self.assertEqual((f.read()[:1], T._signer_chain(K.EXE, j("in.der"), [], weak.j("root.crt"), None, self.td, 15)[0]), (b"0", None))
+            other, root = Path(self.td), read(j("root.crt"))
+            c = cross(p, other)                                      # by a root not given: no part of the chain, in either order
+            another = read(other.j("root.crt"))                      # of the name of the root
+            for ders, ca in (([c] + certificates(reply), root), (certificates(reply) + [c], root), (certificates(reply), another + root),
+                             (certificates(reply), root + another)):
+                with mock.patch.object(T._crl_fetch, "fetch", side_effect=AssertionError("no URL here")):
+                    m = T.extract_validation_material(base64.b64encode(with_certificates(reply, ders)).decode(), fetch_crl=True,
+                                                      ca_file=self.file("ca.pem", ca), expected_digest_hex=K.DIGEST)
+                self.assertEqual((m["token_verified"], m["crl_fetch"].get("chain_certificates")), (True, 2), m["crl_fetch"])
+
+
+class Folders(unittest.TestCase):
+    def test_the_folder_is_of_its_owner_alone(self):
+        with T.private_folder() as d:
+            self.assertTrue(os.path.isdir(d))
+            if os.name != "nt":
+                self.assertEqual(os.stat(d).st_mode & 0o077, 0)
+        self.assertFalse(os.path.exists(d))
+        for f in ("timestamp.py", "chip_registry.py", os.path.join("interop", "sdjwt.py"), os.path.join("interop", "sigstore.py")):
+            with open(os.path.join(os.path.dirname(HERE), "omega_evidence", f), encoding="utf-8") as h:
+                self.assertNotIn("tempfile", h.read().replace("one of tempfile takes", ""), f)
+
+
+class Signatures(unittest.TestCase):
+    def test_at_most_100(self):
+        from omega_evidence.interop import dsse
+        from omega_evidence.signing import Identity
+        env = dsse.to_dsse(build_pack("s", {}, "NOT a certification of anything"), Identity("acme"))
+        key = env["signatures"][0]["publicKeyB64"]
+        for n, want in ((100, True), (101, False), (20000, False)):
+            v = dsse.from_dsse(dict(env, signatures=env["signatures"] * n), public_key_b64=key)
+            self.assertEqual(v["verified"], want, v.get("error"))
+            self.assertEqual("more than 100 signatures (%d)" % n in str(v.get("error")), not want)
 
 
 class AnchorsOfAFile(Base):
@@ -257,6 +399,23 @@ class X5cKeys(X.X5c):
             self.cert("mid", "wtop", ca=True)
             self.cert("end", "mid", uri=X.ISS)
             self.assertIs(self.check(chain=("end", "mid", "wtop"), anchors=("mid",), key="end")["verified"], True)
+
+    def test_the_time_openssl_has(self):
+        from omega_evidence.interop import sdjwt
+        seen, real = set(), sdjwt._run_openssl
+        self.cert("weak", ca=True, key=X.ec.generate_private_key(X.ec.SECP256K1()))
+        with mock.patch.object(sdjwt, "_run_openssl", lambda *a, **k: (seen.add(k["timeout"]), real(*a, **k))[1]):
+            self.assertIs(self.check(anchors=("root", "weak"))["verified"], True)
+        self.assertEqual(seen, {15})
+
+    def test_two_certificates_of_one_name(self):
+        """the CA has changed its key: the new certificate is certified by the old one, of the same name (RFC 4210 §4.4). An x5c
+        has one order. (Without key identifiers, which RFC 5280 §4.2.1.1 requires, openssl takes the new one for self-signed.)"""
+        self.cert("old", "root", cn="S", ca=True, ids=True)
+        self.cert("new", "old", cn="S", ca=True, ids=True)
+        self.cert("roll", "new", uri=X.ISS, ids=True)
+        self.assertIs(self.check(chain=("roll", "new", "old"), key="roll")["verified"], True)
+        self.refused("does not certify", chain=("roll", "old", "new"), key="roll")
 
     def test_the_day(self):
         from cryptography.hazmat.primitives.asymmetric import rsa

@@ -52,14 +52,13 @@ import json
 import math
 import os
 import secrets
-import tempfile
 import time
 from typing import Any, Dict, List, Optional
 
-from .._tsa_keyid import LOOSE, admitted, anchors_above, day_of, key_problem, left_out
+from .._tsa_keyid import LOOSE, admitted, anchors_above, day_of, key_problem, left_out, nearby
 from ..ledger import loads_bounded
 from ..signing import Identity, verify_signature
-from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl
+from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl, private_folder
 
 JWS_TYP = "dc+sd-jwt"
 SD_ALG = "sha-256"
@@ -404,20 +403,22 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
         pass
     day = day_of(now)
     problems = [key_problem(der, day) for der in ders]   # 0.18.0: every key of the path, rule 6 of the common core
+    weak = [p for p in problems if p]
     if problems[0]:
-        raise _Reject(left_out("x5c: the signing certificate's key is refused", day, problems[:1]))
+        raise _Reject(left_out("x5c: the signing certificate's key is refused", day, weak))
     exe = _openssl_exe()
     if exe is None:
         raise _not_run("cannot run openssl here", OSError("openssl is not on PATH"))
-    with tempfile.TemporaryDirectory() as d:
+    with private_folder() as d:
         def write(path, data):
             with open(path, "wb") as f:
                 f.write(data)
         first, rest = os.path.join(d, "leaf.pem"), os.path.join(d, "rest.pem")
         pems = [c.public_bytes(serialization.Encoding.PEM) for c, p in zip(certs, problems) if not p]
         given_anchors = anchors
+        anchors = nearby(exe, anchors, ders, b"", os.path.join(d, "near.pem"), 15, _run_openssl, write)
         some, left = admitted(exe, anchors, day, os.path.join(d, "admitted.pem"), 15, _run_openssl, write)
-        left += [p for p in problems if p]
+        left += weak
         if some is None:
             raise _Reject(left_out("x5c: no trust anchor to use", day, left))
         anchors = some

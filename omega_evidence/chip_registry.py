@@ -58,7 +58,6 @@ Self-contained: Python stdlib + this toolkit. Apache-2.0.
 from __future__ import annotations
 
 import os
-import tempfile
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -66,6 +65,7 @@ from . import _crl_fetch
 from .ledger import MAX_INPUT_BYTES, loads_bounded, loads_strict, read_input
 from .pack import build_pack, sign_pack, write_pack
 from .signing import Identity
+from .timestamp import private_folder
 from .verifier import verify_pack
 
 # The code-rooted baseline: every commercial confidential-computing AI chip known
@@ -159,7 +159,7 @@ class ChipRegistry:
             return out
         stem = pack_path[:-5] if pack_path.endswith(".json") else pack_path
         try:
-            with tempfile.TemporaryDirectory() as tmp:   # mode 0700: nobody else replaces what is verified here
+            with private_folder() as tmp:   # of its owner alone: nobody else replaces what is verified here
                 read: Dict[str, bytes] = {}
                 for name, src in (("update.json", pack_path), ("update.sig.json", stem + ".sig.json"),
                                   ("update.tsr.json", stem + ".tsr.json"), ("update.ledger.jsonl", stem + ".ledger.jsonl")):
@@ -238,7 +238,7 @@ class ChipRegistry:
             sig = _http_get(sig_url, timeout)
         except Exception as e:   # noqa: BLE001 - fail-closed on any fetch failure
             return {"applied": False, "reason": f"fetch failed: {_crl_fetch.reason(e)}", "added": [], "rejected": []}
-        with tempfile.TemporaryDirectory() as tmp:
+        with private_folder() as tmp:
             pp = os.path.join(tmp, "update.json")
             with open(pp, "wb") as f:
                 f.write(body)

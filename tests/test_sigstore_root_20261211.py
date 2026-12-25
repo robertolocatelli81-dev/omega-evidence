@@ -1093,7 +1093,7 @@ class NotHere(Base):
                 self.refused("not read: " + e.__name__, {BODY: False}, self.m.bundle())
 
     def test_no_temporary_file(self):
-        with unittest.mock.patch.object(tempfile, "TemporaryDirectory", side_effect=OSError(28, "full")):
+        with unittest.mock.patch.object(S.timestamp, "private_tmpdir", side_effect=OSError(28, "full")):
             self.refused("not checked here", {CHAIN: None}, self.m.bundle())
 
 

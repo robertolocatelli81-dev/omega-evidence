@@ -42,7 +42,7 @@ class X5c(unittest.TestCase):
         self.cert("sub", "root", ca=True)
         self.cert("leaf", "sub", uri=ISS)
 
-    def cert(self, name, by=None, cn=None, ca=False, uri=None, usage=True, start=-DAY, end=DAY, key=None, md=None, eku=None):
+    def cert(self, name, by=None, cn=None, ca=False, uri=None, usage=True, start=-DAY, end=DAY, key=None, md=None, eku=None, ids=False):
         self.keys[name] = key = key or ec.generate_private_key(ec.SECP256R1())
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn or name)])
         when = [datetime.datetime.fromtimestamp(NOW + s, datetime.timezone.utc) for s in (start, end)]
@@ -56,6 +56,9 @@ class X5c(unittest.TestCase):
         if eku:
             b = b.add_extension(x509.ExtendedKeyUsage([eku]), True)
         signer = self.keys[by or name]
+        if ids:   # RFC 5280 §4.2.1.1, §4.2.1.2
+            b = b.add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), False)
+            b = b.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()), False)
         ed = isinstance(signer, ed25519.Ed25519PrivateKey)
         self.certs[name] = b.sign(signer, None if ed else md or hashes.SHA256())
 

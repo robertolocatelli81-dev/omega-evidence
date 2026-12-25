@@ -64,6 +64,7 @@ _ECDSA = {"secp256r1": ("ecdsa-p256", "sha256"), "secp384r1": ("ecdsa-p384", "sh
 ECDSA_HASHES = dict(_ECDSA.values())
 
 PAYLOAD_TYPE = "application/vnd.in-toto+json"
+MAX_SIGNATURES = 100   # 0.18.0, as cryptovalid-opencore: DSSE sets no limit, and each one costs a check
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "https://omega-evidence.org/pack/v1"
 
@@ -293,6 +294,8 @@ def from_dsse(envelope: Dict[str, Any],
     sigs = envelope["signatures"]
     if not isinstance(payload_type, str) or not isinstance(sigs, list):
         return _fail("payloadType must be a string and signatures a list")
+    if len(sigs) > MAX_SIGNATURES:
+        return _fail(f"more than {MAX_SIGNATURES} signatures ({len(sigs)})")
     if payload_type != PAYLOAD_TYPE:    # protocol.md: «Reject if PAYLOAD_TYPE is not a supported type»; only in-toto is read here
         return _fail(f"payloadType not supported (only {PAYLOAD_TYPE})")
     try:
