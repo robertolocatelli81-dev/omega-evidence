@@ -30,6 +30,7 @@ REASONS = ("json", "shape", "unknown_key", "missing_key", "wrong_type", "reserve
 HASHES = {0x12: ("sha256", 32), 0x13: ("sha512", 64), 0x16: ("sha3_256", 32), 0x14: ("sha3_512", 64)}
 DAG_CBOR = 0x71
 MIN_RSA_BITS = 2048
+MAX_RSA_BITS = 8192   # 0.9.1: the record carries its key and is verified before the pin: n of 4 194 304 bits took 27 s
 SIGNATURE_ALGORITHM, TIME_SOURCE = "RS256", "twine/1.0"     # names of nucleo/registry.py
 
 # The chains of the CURBy group and the Bell-experiment status chain, read from
@@ -250,7 +251,7 @@ def _rsa_key(jwk, where):
     except BeaconRefused:
         raise BeaconRefused("key", where + ".n") from None
     n = int.from_bytes(raw, "big")
-    if not raw or raw[0] == 0 or n.bit_length() < MIN_RSA_BITS or n % 2 == 0:
+    if not raw or raw[0] == 0 or not MIN_RSA_BITS <= n.bit_length() <= MAX_RSA_BITS or n % 2 == 0:
         raise BeaconRefused("key", where + ".n")
     return n, 65537
 

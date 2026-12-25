@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // 0.17.0: copied from cryptovalid-opencore verifiers/go/ed25519order.go (1493494), relicensed by the copyright holder from
-// its AGPL original; the same checks as ed25519_order of omega-nucleo-comune 0.7.0 (omega_evidence/_nucleo/).
+// its AGPL original; the same checks as ed25519_order of omega-nucleo-comune (omega_evidence/_nucleo/).
 package oeverify
 
 // Ed25519 points of small and mixed order (cryptovalid-opencore 0.21.0). crypto/ed25519 implements RFC 8032 5.1.7 with the cofactorless

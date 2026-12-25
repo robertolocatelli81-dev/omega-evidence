@@ -1074,7 +1074,8 @@ class NotHere(Base):
         self.m.keys["k1"] = ec.generate_private_key(ec.SECP256K1())       # 256 bits, and not a curve of the registry
         self.m.leaf("k1")
         for kind, art in (("dsse", {"artifact": None}), ("hashed1", {})):
-            self.refused("unsupported key: ECDSA on secp256k1 (supported: Ed25519, ECDSA P-256 with SHA-256, ECDSA P-384", dict(art, **{"signature": None, BODY: None}),
+            self.refused("unsupported key: ECDSA on secp256k1 (supported: Ed25519, ECDSA P-256 with SHA-256, ECDSA P-384",
+                         dict(art, **{"signature": None, BODY: None, CHAIN: False}),   # 0.18.0: no key of a certificate path either
                          self.m.bundle(kind, key="k1"))
         b = self.m.bundle("hashed1")
         b["messageSignature"]["messageDigest"] = {"algorithm": "SHA2_512", "digest": b64(hashlib.sha512(ARTIFACT).digest())}

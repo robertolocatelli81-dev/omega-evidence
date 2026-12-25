@@ -1,5 +1,5 @@
 """2026-12-19, review of the prototype 4b135fe (Agent Audit Trail -04 ... -12, renewal calendar); 0.17.0 ports the
-renewal calendar too, on omega-nucleo-comune 0.7.0, with (3).
+renewal calendar too, on omega-nucleo-comune, with (3).
 
 (1) A `batch` object is neither hashed nor signed: a platform_attestation whose bound_value is foreign passed as "bound
     to the chain head" as soon as a batch naming that value as merkle_root was attached to its record, while

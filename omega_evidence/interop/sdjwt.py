@@ -56,7 +56,7 @@ import tempfile
 import time
 from typing import Any, Dict, List, Optional
 
-from .._tsa_keyid import anchors_above
+from .._tsa_keyid import LOOSE, admitted, anchors_above, day_of, key_problem, left_out
 from ..ledger import loads_bounded
 from ..signing import Identity, verify_signature
 from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl
@@ -364,7 +364,7 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
     """(issuer public key as PEM, facts of its certificate) from the `x5c` header (RFC 7515 §4.1.6), or _Reject. The first
     certificate holds the key; each following one certifies the one before it; the chain is checked by `openssl verify` at
     `now` (RFC 5280) up to a certificate of `anchors`, which alone are trusted (an intermediate CA given there ends the
-    chain), with no MD5 or SHA-1 link; the first is not self-signed (HAIP 1.0 §6.1.1) and its keyUsage, when present,
+    chain), with no MD5 or SHA-1 link and (0.18.0) no key that is not admitted on the day of `now`; the first is not self-signed (HAIP 1.0 §6.1.1) and its keyUsage, when present,
     allows digitalSignature (RFC 5280 §4.2.1.3). Reported, not refused: the anchor itself in x5c (HAIP forbids it to the
     issuer) and an `iss` the certificate does not name (SD-JWT VC -28 §2.5: the Issuer is the subject of the certificate,
     `iss` is not authenticated), and the certificate's extendedKeyUsage, for which neither HAIP nor SD-JWT VC names a purpose:
@@ -402,6 +402,10 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
             raise _Reject("x5c: keyUsage of the signing certificate has no digitalSignature (RFC 5280 §4.2.1.3)")
     except x509.ExtensionNotFound:
         pass
+    day = day_of(now)
+    problems = [key_problem(der, day) for der in ders]   # 0.18.0: every key of the path, rule 6 of the common core
+    if problems[0]:
+        raise _Reject(left_out("x5c: the signing certificate's key is refused", day, problems[:1]))
     exe = _openssl_exe()
     if exe is None:
         raise _not_run("cannot run openssl here", OSError("openssl is not on PATH"))
@@ -410,7 +414,13 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
             with open(path, "wb") as f:
                 f.write(data)
         first, rest = os.path.join(d, "leaf.pem"), os.path.join(d, "rest.pem")
-        pems = [c.public_bytes(serialization.Encoding.PEM) for c in certs]
+        pems = [c.public_bytes(serialization.Encoding.PEM) for c, p in zip(certs, problems) if not p]
+        given_anchors = anchors
+        some, left = admitted(exe, anchors, day, os.path.join(d, "admitted.pem"), 15, _run_openssl, write)
+        left += [p for p in problems if p]
+        if some is None:
+            raise _Reject(left_out("x5c: no trust anchor to use", day, left))
+        anchors = some
         write(first, pems[0])
         opts = ["-partial_chain", "-attime", str(int(now))]
         if pems[1:]:
@@ -418,13 +428,13 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
             opts += ["-untrusted", rest]
 
         def chain(ca_file) -> bool:
-            return _run_openssl([exe, "verify", "-auth_level", "1", "-CAfile", ca_file, "-no-CApath", "-no-CAstore"] + opts
+            return _run_openssl([exe, "verify"] + LOOSE + ["-CAfile", ca_file, "-no-CApath", "-no-CAstore"] + opts
                                 + [first], capture_output=True, timeout=15).returncode == 0
         if not chain(anchors):
             some = anchors_above(exe, first, anchors, opts, d, 15, _run_openssl, write)   # two anchors of one name
             if some is None or not chain(some):
-                raise _Reject("x5c: no valid chain to a trust anchor given, at this time (RFC 5280 §6)")
-    with open(anchors, "rb") as f:
+                raise _Reject(left_out("x5c: no valid chain to a trust anchor given, at this time (RFC 5280 §6)", day, left))
+    with open(given_anchors, "rb") as f:
         given = re.sub(rb"\s", b"", f.read())
     try:
         uris = extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(

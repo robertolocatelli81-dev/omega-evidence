@@ -1,21 +1,22 @@
 {
   "files": {
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "NOTICE": "3b1e582295ccdb31e1773dd7277e8b38e20bc2c4bba3dc0284419de6f45b2a89",
-    "__init__.py": "55698a00d285e99ca07c2c3beb743bebe19f12ab524a434ab84d5692ac529d8c",
-    "bell_beacon.py": "863b2299954a49357c16a2d1273a385fdfe8e723fccc607d8892695c0b7c686e",
+    "NOTICE": "4257222f9e06dc29aa9b876e913f339418a694f62fa819ccb6aaa34c81781591",
+    "__init__.py": "8a704cd7c434717486921b934a0f770c4039b5c14f4fd6b0aa30e80f1c75a123",
+    "bell_beacon.py": "c4394a8927e12c19e86ce38f2544ac050364f3ce1b65bbf9bb5d97f082067b32",
     "canonical.py": "54e4e48081575a4f15b394bc4347ef96702c088ae14b861aaefa3109be6aff91",
-    "ed25519_order.py": "abc0a012046320f7f7d669f699c7eb134bdc8aad2fb659afd2f153a69f5658eb",
+    "ed25519_order.py": "300307edff1d069096a5645183819b7a4821bea32b0b3b04adb2cecb21205235",
+    "ed448_order.py": "c4c47d5a75fd06a54f6f0358a771acf6d13b6fc60dc3812fb2b5f9bd60c2479a",
     "files.py": "36069fcddc6f372eb94dd6de4ae401b892f533c158fd02e7f37c73489bcdd5b8",
     "isolation.py": "6ddf24a4c95e7417e8e51a008e996c7c941b6a06743cdc07f38e237e40552e62",
     "jsonio.py": "b9162ddd9a719d77ec6092ad4629cc9eff8b5ebd777c8a50cccedf3504ee3a9a",
     "longterm.py": "365b8722cbac5cd0604b51e66e1fcebe09d97212fa8f30c00728997efc6139eb",
     "mldsa.py": "89d5e442e4fc1b2f90ba550ba0d566dd1f0a4c946401757dab4bb48026f6bf97",
-    "openssl.py": "6d22f70c39cb4e2a5be146d3c461e0656c8f68a781d2eefc1b3e88c42d34fbc6",
+    "openssl.py": "d8d4b4f62841b329c87e2177372ced8932c05c619f4120287a54a9cd2dba838e",
     "programs.py": "485153a7d908345f55693e87e90ad5baab35d467f02370d86e16422a51806fa3",
-    "registry.py": "4293693e86d11130040414f3c91d6d8fe8285d4475f0d12002a10f4a1abd729a"
+    "registry.py": "fc40e977e5e819fc520bf6a40c5b9334524bf6f3ae58aea644b950d1ee9017a0"
   },
   "format": "omega-nucleo-manifest/1",
-  "nucleo_commit": "c4f8a55944c4381ddc573d3a6d624f624bff3886",
-  "nucleo_version": "0.7.0"
+  "nucleo_commit": "7500c14a4222af49dc7b2d05eeb6d487109111d2",
+  "nucleo_version": "0.9.1"
 }

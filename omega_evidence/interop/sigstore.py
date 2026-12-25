@@ -96,6 +96,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from . import dsse
 from .. import _tsa_keyid, timestamp
+from .._nucleo import ed25519_order
 from ..ledger import loads_bounded
 
 MEDIA_TYPES = {"application/vnd.dev.sigstore.bundle.v0.3+json": "0.3",
@@ -509,6 +510,10 @@ def _signed_by_log(log: Dict[str, Any], sig: bytes, data: bytes, what: str) -> N
     digest = _LOG_KEYS[log["details"]][1]
     try:
         if digest is None:
+            from cryptography.hazmat.primitives import serialization
+            why = ed25519_order.strict_problem(log["key"].public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw), sig)
+            if why:   # 0.18.0: as signing.verify_signature
+                raise _Bad(f"{what}: {why}")
             log["key"].verify(sig, data)
         else:
             log["key"].verify(sig, data, ec.ECDSA(getattr(hashes, digest)()))
@@ -811,14 +816,21 @@ def _check_chain(leaf_der: bytes, cas: List[Dict[str, Any]], times: List[int], t
     with tempfile.TemporaryDirectory() as d:
         leaf = _write(os.path.join(d, "leaf.pem"), [leaf_der])
         for t in times:
+            day = _tsa_keyid.day_of(t)   # the verified time is a proof of existence: every key is judged on its day (0.18.0)
+
             def by(pair):
+                problems = [_tsa_keyid.key_problem(c, day) for c in (leaf_der, pair[0]["anchor"], *pair[1])]
+                left = [p for p in problems if p]
+                if problems[0] or problems[1]:
+                    raise _Bad(_tsa_keyid.left_out("the key of the certificate or of its certificate authority is refused", day, left))
+                rest = [c for c, p in zip(pair[1], problems[2:]) if not p]
                 anchor = _write(os.path.join(d, "anchor.pem"), [pair[0]["anchor"]])
-                opts = ["-untrusted", _write(os.path.join(d, "rest.pem"), pair[1])] if pair[1] else []
+                opts = ["-untrusted", _write(os.path.join(d, "rest.pem"), rest)] if rest else []
                 # -propquery "": as in timestamp.verify, an OpenSSL that accepts SHA-1 at level 1 gives no verdict
-                if timestamp._run_openssl([exe, "verify", "-auth_level", "1", "-propquery", "", "-partial_chain", "-attime",
+                if timestamp._run_openssl([exe, "verify"] + _tsa_keyid.LOOSE + ["-partial_chain", "-attime",
                                            str(t), "-CAfile", anchor, "-no-CApath", "-no-CAstore"] + opts + [leaf],
                                           capture_output=True, timeout=timeout).returncode != 0:
-                    raise _Bad(f"no valid chain to a certificate authority of the trusted root at {timestamp._iso(t)}")
+                    raise _Bad(_tsa_keyid.left_out(f"no valid chain to a certificate authority of the trusted root at {timestamp._iso(t)}", day, left))
             usable = [ca for ca in cas if ca["window"][0] <= t * 10**9 <= ca["window"][1]]
             if not usable:
                 raise _Bad(f"no certificate authority of the trusted root is valid (validFor) at {timestamp._iso(t)}")

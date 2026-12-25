@@ -45,6 +45,7 @@ import base64
 import hashlib
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
 from ._nucleo import openssl as _nucleo_openssl
@@ -155,7 +156,7 @@ def status_granted(tsr: bytes) -> bool:
         return False
 
 
-# 0.17.0: the rule of the token's own signature is rule 5 of the common core (omega-nucleo-comune 0.7.0, _nucleo/openssl.py),
+# 0.17.0: the rule of the token's own signature is rule 5 of the common core (omega-nucleo-comune, _nucleo/openssl.py),
 # not a copy written here: the same closed list (SHA-2, SHA-3), the same verdict as 0.16.0's code on every reply compared on 21/12/2026
 # (README, 0.17.0: built replies, replies of openssl, and changed bytes of each). Its reasons are worded as the core words them: without the
 # suffix ": not taken since 0.16.0"; a token with no SignerInfo, and some replies 0.16.0 called a SignerInfo not read,
@@ -164,10 +165,66 @@ WEAK_DIGESTS = _nucleo_openssl.WEAK_DIGESTS
 SIGNER_DIGESTS = _nucleo_openssl.SIGNER_DIGESTS
 
 
-def weak_signer_digest(tsr: bytes) -> Optional[str]:
+def weak_signer_digest(tsr: bytes, day: Optional[str] = None) -> Optional[str]:
     """Why the token's own signature is not taken (0.16.0), or None: `-auth_level 1` looks at the certificates of the
-    chain, not at the token's signature (RFC 5652 §5.3, every SignerInfo, any sid form)."""
-    return _nucleo_openssl.weak_token_signature(tsr)
+    chain, not at the token's signature (RFC 5652 §5.3, every SignerInfo, any sid form). 0.18.0: on `day` (see day_of; the
+    day of the check when None), SHA-224 before 2029-01-01, SHA-512/224 and SHA3-224 on none."""
+    return _nucleo_openssl.weak_token_signature(tsr, at=day or day_of(None))
+
+
+def day_of(at_time: Optional[float]) -> str:
+    """The day ("YYYY-MM-DD", UTC) the keys and digests of a check are judged on: that of the instant the caller asks the
+    check at, today when None. The genTime of a token is not a day to judge its own key on: who holds a broken key writes it"""
+    t = datetime.now(timezone.utc) if at_time is None else datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=at_time)
+    return "%04d-%02d-%02d" % (t.year, t.month, t.day)
+
+
+# 0.18.0: rule 6 of the common core ("A check by openssl"): the key of every certificate of a path is judged on a day, and openssl gets
+# only those admitted, with LOOSE (-auth_level 1 -propquery ""): level 1 takes RSA of 1024 bits, level 2 secp256k1
+LOOSE = list(_nucleo_openssl.LOOSE)
+
+
+def key_problem(der: bytes, day: str) -> Optional[str]:
+    """why the key of this certificate (DER) is not admitted on `day` (one of the core's KEY_REASONS), or None"""
+    p = _nucleo_openssl.path_key_problem([der], at=day)
+    return p[0] if p else None
+
+
+def admitted(exe: str, path: str, day: str, out: str, timeout: int, run: Callable, write: Callable[[str, bytes], None]
+             ) -> Tuple[Optional[str], List[str]]:
+    """(the file to give openssl for the certificates of the PEM file `path`, the reasons of those left out). `path` itself
+    when every key is admitted on `day`; else `out`, written with the others; None when nothing can be given so"""
+    with open(path, "rb") as f:
+        pem = f.read()
+    kept, left = _nucleo_openssl.admitted_certificates(pem, at=day)
+    if not left:
+        return path, []
+    if not kept or "not_read" in left:
+        # a block the core does not read, or a file that is not certificates alone: the certificates are those openssl
+        # reads in it, and none when it cannot load one of its blocks
+        r = run([exe, "crl2pkcs7", "-nocrl", "-certfile", path, "-outform", "DER"], capture_output=True, timeout=timeout)
+        try:
+            sd = _items(_one(_items(_one(r.stdout or b"", "ContentInfo", 0x30), "ContentInfo")[1][1], "SignedData", 0x30), "SignedData")
+            ders = [_tlv(t, v) for tag, val in sd[3:] if tag == 0xA0 for t, v in _items(val, "certificates")] if r.returncode == 0 else []
+        except (DerError, IndexError):
+            ders = []
+        if not ders:
+            return None, ["not_read"]
+        problems = [key_problem(c, day) for c in ders]
+        left = [p for p in problems if p]
+        if not left:
+            return path, []
+        # openssl's trust settings (x509 -addreject): a subset would drop a refusal
+        kept = b"" if b"-----BEGIN TRUSTED CERTIFICATE-----" in pem else b"".join(_pem(c) for c, p in zip(ders, problems) if not p)
+    if not kept:
+        return None, left
+    write(out, kept)
+    return out, left
+
+
+def left_out(why: str, day: str, left: List[str]) -> str:
+    """the reason of a refusal, with the keys openssl was not given"""
+    return "%s; left out, key not admitted on %s: %s" % (why, day, ", ".join(sorted(set(left)))) if left else why
 
 
 # signature algorithm identifiers -> the name under which the registry of the common core dates them (NIST IR 8547).
@@ -432,14 +489,17 @@ def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, 
     runs its whole check again on this subset, so nothing the caller did not give is trusted."""
     try:
         with open(ca_file, "rb") as f:
-            pems = re.findall(rb"(?m)^-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----[ \t\r]*\n.*?-----END [A-Z0-9 ]+-----", f.read(), re.S)
+            pem = f.read()
     except OSError:
         return None   # openssl read it already, and said so
+    # 0.18.0: nothing is looked for after the last END (from each BEGIN line without one the search went to the end of the file)
+    last = max((m.end() for m in re.finditer(rb"-----END [A-Z0-9 ]+-----", pem)), default=0)
+    pems = re.findall(rb"(?m)^-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----[ \t\r]*\n.*?-----END [A-Z0-9 ]+-----", pem[:last], re.S)
     if len(pems) < 2 or any(c.startswith(b"-----BEGIN TRUSTED") for c in pems):
         return None   # openssl's trust settings (x509 -addreject) are read with the whole file: a subset would drop a refusal
 
     def verify(anchors: str, leaf: str, options: List[str]) -> int:
-        return run([exe, "verify", "-auth_level", "1", "-CAfile", anchors, "-no-CApath", "-no-CAstore"] + options + [leaf],
+        return run([exe, "verify"] + LOOSE + ["-CAfile", anchors, "-no-CApath", "-no-CAstore"] + options + [leaf],
                    capture_output=True, timeout=timeout).returncode
     partial = ["-partial_chain"]
     # above an anchor openssl reads anchors alone, never again the -untrusted certificates
@@ -482,8 +542,8 @@ def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, tim
     write(up, b"".join(_pem(c) for c in facts["certificates"]) + untrusted_pem)
     when = [] if at_time is None else ["-attime", str(at_time)]
 
-    def verify(anchors: str):   # -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
-        return run([exe, "verify", "-auth_level", "1", "-purpose", "timestampsign", "-CAfile", anchors, "-no-CApath",
+    def verify(anchors: str):   # LOOSE (0.16.0): no certificate of the chain signed with MD5 or SHA-1
+        return run([exe, "verify"] + LOOSE + ["-purpose", "timestampsign", "-CAfile", anchors, "-no-CApath",
                     "-no-CAstore", "-untrusted", up] + when + [sp], capture_output=True, timeout=timeout)
     p = verify(ca_file)
     if p.returncode != 0:

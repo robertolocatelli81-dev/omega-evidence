@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.17.0
+pip install omega-evidence==0.18.0
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.17.0
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.18.0
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -473,7 +473,7 @@ year)` says by which year the last time-stamp must be renewed — it reads the s
 the certificates the token carries (not those of the trust anchor, and without verifying the token: the answer carries
 `token_verified: false` in every branch, and a token that only names a post-quantum algorithm reads as acceptable — use
 it on a record `verify_evidence_record` has accepted) and dates them with
-the registry of omega-nucleo-comune 0.7.0, copied unmodified into `omega_evidence/_nucleo` by
+the registry of omega-nucleo-comune 0.9.1, copied unmodified into `omega_evidence/_nucleo` by
 `nucleo_sync.py` (NIST IR 8547, final, October 2026, Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030,
 disallowed after 2035; ML-DSA and SLH-DSA have no end year) — a schedule, not a forecast; an algorithm the registry has
 no name for, and a time that is only asserted, are `due`); Ed25519 with an optional post-quantum
@@ -544,6 +544,33 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 `drop_pq=True`. Without `cryptography` ≥ 48 (ML-DSA on the OpenSSL 3.5 wheels since 48.0.0; the backend is
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
+
+### 0.18.0 — not released — security: the keys of a certificate path checked by openssl; an Ed25519 log key
+
+- **A path with a key that is too weak (security).** Until 0.17.0 openssl was given every certificate with `-auth_level 1`, which
+  looks at no key of an RSA modulus of 1024 bits or of the curves secp256k1 and P-224. Measured on 2026-12-25 on 0.17.0 with OpenSSL
+  3.0.22: `timestamp.verify` was `verified: True`, in both forms of `sid`, with such a key as the TSA's, an intermediate's or the
+  root's, and under a root whose Ed25519 key is of small order, under which anyone signs a TSA certificate without a private key; so were the `x5c`
+  of an SD-JWT VC (RSA 1024 and secp256k1, of an intermediate or an anchor) and the certificate chain of a sigstore bundle
+  (secp256k1). The verifier gives the roots, so it takes a root it trusts that has, or has under it, such a key. Now openssl gets only the
+  certificates whose key is admitted, by rule 6 of omega-nucleo-comune's "A check by openssl" (`_nucleo/`): RSA of 1900 bits or more
+  (below 3000 before 2029-01-01), ECDSA on P-256, P-384, P-521 and the brainpool r1 curves of those sizes, Ed25519, Ed448, ML-DSA,
+  SLH-DSA of 192 and 256 bits. A refusal says "left out, key not admitted on <day>: <reasons>". A certificate of such a key beside the path
+  changes nothing by itself; openssl builds on the first certificate of the issuer's name and does not go back, so an
+  intermediate whose own issuer was left out can still hide another of its name: a refusal, never an acceptance.
+- **The day.** The keys, and the digest of a token's signature (SHA-224 before 2029-01-01, SHA-512/224 and SHA3-224 on no day), are judged on the day of
+  `at_time`, else on today's. With `at_gen_time` it is today's: genTime is the word of the token, which who holds a broken key writes.
+  An evidence record judges each archive time-stamp on the day of the following one (RFC 4998 §5.3), so a renewal made before
+  2029-01-01 keeps a token under RSA of 2048 bits. An `x5c` is judged on the day of `now`, a Fulcio certificate on the day of each verified time.
+- **Ed25519 log keys of a sigstore trusted root.** A key of small or mixed order and a signature with an R of small order are
+  refused, as `signing.verify_signature` does since 0.17.0. The other Ed25519 checks of the package go through that function already, and the Go, Java and
+  JS verifiers have the same check since 0.17.0: nothing changes there.
+- **Time.** The search for the anchors of a `ca_file` took the square of its `-----BEGIN CERTIFICATE-----` lines when no END follows them; it is linear now.
+- **A large `ca_file` costs more the first time.** Every RSA modulus in it is tested once per process: the 148 certificates of
+  a Debian system store took 19 s on a loaded machine and 0.01 s the second time (2026-12-25). Give the roots of the TSA, not a system store.
+- **The common core** is omega-nucleo-comune 0.9.1 (commit 7500c14); the CI checks it against the signed tag. **A change for callers:** `reason`
+  gains the words above.
+- `tests/test_tsa_keys_20261225.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
 
 ### 0.17.0 — Agent Audit Trail -04 … -12; Ed25519 keys of mixed order and R of small order; the common core (21 December 2026)
 

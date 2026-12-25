@@ -482,7 +482,7 @@ function verifyPackIn(layers, packPath, { ledger = "", trustStore = "", expectPQ
 // verify (OpenSSL, cofactorless) accepts the identity key with R=identity, S=0 on every message (measured 25/09/2026); the
 // fixed list of 10 keys this replaces is a subset. The code below is copied from cryptovalid-opencore
 // verifiers/js/cvverify.mjs (1493494), relicensed by the copyright holder from its AGPL original; the same checks as
-// ed25519_order of omega-nucleo-comune 0.7.0 (omega_evidence/_nucleo/). BigInt, not constant time (public values only).
+// ed25519_order of omega-nucleo-comune (omega_evidence/_nucleo/). BigInt, not constant time (public values only).
 const ED_P = (1n << 255n) - 19n, ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
 const edm = (a) => ((a % ED_P) + ED_P) % ED_P;
 const edPow = (b, e) => { let r = 1n; b = edm(b); while (e > 0n) { if (e & 1n) r = r * b % ED_P; b = b * b % ED_P; e >>= 1n; } return r; };

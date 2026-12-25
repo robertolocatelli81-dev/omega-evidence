@@ -327,7 +327,7 @@ public class OeVerify {
     // Ed25519 (cofactorless) verifies with the identity key R=identity, S=0 on every message (measured 25/09/2026); the fixed
     // list of 10 keys this replaces is a subset. The code below is copied from cryptovalid-opencore verifiers/java/CvVerify.java
     // (1493494), relicensed by the copyright holder from its AGPL original; the same checks as ed25519_order of
-    // omega-nucleo-comune 0.7.0 (omega_evidence/_nucleo/). BigInteger, not constant time (public values only).
+    // omega-nucleo-comune (omega_evidence/_nucleo/). BigInteger, not constant time (public values only).
     static final java.math.BigInteger EP = java.math.BigInteger.ONE.shiftLeft(255).subtract(java.math.BigInteger.valueOf(19));
     static final java.math.BigInteger EL = java.math.BigInteger.ONE.shiftLeft(252).add(new java.math.BigInteger("27742317777372353535851937790883648493"));
     static final java.math.BigInteger ED = java.math.BigInteger.valueOf(-121665).multiply(java.math.BigInteger.valueOf(121666).modInverse(EP)).mod(EP);

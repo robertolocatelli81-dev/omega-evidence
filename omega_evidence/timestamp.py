@@ -54,6 +54,7 @@ import tempfile
 from typing import Dict, List, Optional, Tuple
 
 from . import _crl_fetch, _tsa_keyid
+from ._nucleo import openssl as _nucleo_openssl
 
 
 class CheckNotRun(OSError):
@@ -381,10 +382,15 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
     if untrusted is not None:
         with open(untrusted, "rb") as f:
             extra_pem = f.read()
+    day = _tsa_keyid.day_of(None)   # as `verify`: only certificates whose key is admitted (0.18.0)
     for block in certs_pem + _split_pem_certs(extra_pem.decode("ascii", "replace")):
         der = _tsa_keyid._first_pem_der(block.encode("ascii", "replace"))
-        if der is not None and der not in pool:
+        if der is not None and der not in pool and _tsa_keyid.key_problem(der, day) is None:
             pool.append(der)
+    admitted_ca, _ = _tsa_keyid.admitted(exe, ca_file, day, os.path.join(d, "chain_ca.pem"), timeout, _run_openssl, write)
+    if admitted_ca is None:
+        return None, "no certificate of ca_file has a key admitted on " + day
+    ca_file = admitted_ca
     if len(pool) > _CHAIN_POOL_MAX:
         return None, f"more than {_CHAIN_POOL_MAX} certificates to build the signer's chain from"
     sp, pp = os.path.join(d, "chain_signer.pem"), os.path.join(d, "chain_pool.pem")
@@ -403,7 +409,7 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
         write(cp, _tsa_keyid._pem(der))
 
         def check(anchors: str) -> bool:
-            return _run_openssl([exe, "verify", "-auth_level", "1", "-CAfile", anchors, "-no-CApath", "-no-CAstore", "-untrusted",
+            return _run_openssl([exe, "verify"] + _tsa_keyid.LOOSE + ["-CAfile", anchors, "-no-CApath", "-no-CAstore", "-untrusted",
                                  pp] + purpose + [cp], capture_output=True, timeout=timeout).returncode == 0
         if check(ca_file):
             return True
@@ -419,7 +425,7 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
         ip, cp = os.path.join(d, "chain_i.pem"), os.path.join(d, "chain_s.pem")
         write(ip, _tsa_keyid._pem(issuer))
         write(cp, _tsa_keyid._pem(subject))
-        return _run_openssl([exe, "verify", "-auth_level", "1", "-partial_chain", "-trusted", ip, "-no-CApath", "-no-CAstore", cp],
+        return _run_openssl([exe, "verify"] + _tsa_keyid.LOOSE + ["-partial_chain", "-trusted", ip, "-no-CApath", "-no-CAstore", cp],
                             capture_output=True, timeout=timeout).returncode == 0
     if not anchored(signer, ["-purpose", "timestampsign"]):
         return None, "the signer certificate does not verify under ca_file"
@@ -580,7 +586,12 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     cannot be read is `verified: False` with its reason. Both together is ValueError. The result names the instant
     (`validated_at`) and the rule (`validation_time`: "now", "at_time" or "gen_time") and, when the token is refused,
     its reason (`reason`; for openssl, the last informative field of its last error line). Revocation is not checked at
-    any instant."""
+    any instant.
+
+    0.18.0: every key of the path, the signer's, an intermediate's and the root's, and the digest of the token's signature must
+    be admitted (rule 6 and rule 5 of the common core, `_nucleo/`) on the day of `at_time`, else today, also with
+    `at_gen_time`: genTime is the token's own word. RSA below 3000 bits and SHA-224 are admitted before 2029-01-01, RSA of
+    1024 bits and secp256k1 are not. openssl is not given the others; `reason` names them when the token is refused."""
     if at_time is not None and (isinstance(at_time, bool) or not isinstance(at_time, int) or not 0 <= at_time <= 253402300799):
         raise ValueError("at_time must be an int of seconds since the epoch, 0 to 9999-12-31T23:59:59Z, not %r" % (at_time,))
     if not isinstance(at_gen_time, bool):
@@ -625,10 +636,28 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
                     fw.write(data)
             except OSError as e:
                 raise _not_run("cannot write a temporary file for openssl", e) from e
-        _write(tsr, raw)
-        weak = _tsa_keyid.weak_signer_digest(raw)
+        day = _tsa_keyid.day_of(at_time)
+        weak = _tsa_keyid.weak_signer_digest(raw, day)
         if weak is not None:
             return {"verified": False, "crypto_verified": False, "reason": weak}
+        kept = _nucleo_openssl.token_with_admitted_certificates(raw, at=day)   # 0.18.0: every key of the path, rule 6 of the core
+        admitted_ca, left = _tsa_keyid.admitted(exe, ca_file, day, os.path.join(d, "admitted_ca.pem"), timeout, _run_openssl, _write)
+        if kept is None or admitted_ca is None:
+            return {"verified": False, "crypto_verified": False, "reason": _tsa_keyid.left_out(
+                "the token's certificates are not read" if kept is None else "ca_file holds no certificate to trust", day, left)}
+        ca_file = admitted_ca
+        if kept[1]:
+            raw, left = kept[0], left + kept[1]
+        if untrusted is not None:
+            some, more = _tsa_keyid.admitted(exe, untrusted, day, os.path.join(d, "admitted_untrusted.pem"), timeout, _run_openssl,
+                                                  _write)
+            left += more
+            if more:
+                untrusted_pem = b""
+                if some is not None:
+                    with open(some, "rb") as f:
+                        untrusted_pem = f.read()
+        _write(tsr, raw)
         facts = _tsa_keyid.read_reply(raw)
         when = at_time
         if at_gen_time:
@@ -648,8 +677,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
                    "granted": facts["granted"], "imprint_ok": imprint_ok, "signer_named_by": "subjectKeyIdentifier"}
             out.update(stamp_out)
             if k["why"]:
-                out["note"] = k["why"]
-                out["reason"] = k["why"]
+                out["note"] = out["reason"] = _tsa_keyid.left_out(k["why"], day, left)
             elif not facts["granted"]:
                 out["reason"] = "the TSA did not grant the request"
             elif not imprint_ok:
@@ -663,9 +691,9 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
         if when is not None:
             opts += ["-attime", str(when)]
 
-        def ts_verify(anchors: str):   # -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
-            # -propquery "": OpenSSL 1.1.1 accepts SHA-1 at level 1 and does not know this option
-            return _run_openssl([exe, "ts", "-verify", "-auth_level", "1", "-propquery", "", "-in", tsr, "-digest",
+        def ts_verify(anchors: str):   # LOOSE is -auth_level 1 (0.16.0): no certificate of the chain signed with MD5 or SHA-1
+            # and -propquery "": OpenSSL 1.1.1 accepts SHA-1 at level 1 and does not know this option
+            return _run_openssl([exe, "ts", "-verify"] + _tsa_keyid.LOOSE + ["-in", tsr, "-digest",
                                  expected_digest_hex.lower(), "-CAfile", anchors] + opts, capture_output=True, text=True, timeout=timeout)
         vr = ts_verify(ca_file)
         if vr.returncode != 0:
@@ -689,6 +717,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             out["reason"] = (fields[-1] if fields else "openssl ts -verify did not print OK")[:160]
             if "signer certificate not found" in vtext:
                 out["reason"] = _NO_SIGNER
+            out["reason"] = _tsa_keyid.left_out(out["reason"], day, left)
         elif not imprint_ok:
             out["reason"] = "message imprint differs from the expected digest"
         return out

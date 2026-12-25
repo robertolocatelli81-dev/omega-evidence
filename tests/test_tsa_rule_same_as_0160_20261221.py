@@ -3,7 +3,7 @@
 """0.17.0: `_tsa_keyid.weak_signer_digest` is rule 5 of the common core (`_nucleo/openssl.py`), no longer a copy written
 here. This keeps the comparison: the function as 0.16.0 had it (below, unchanged but for its name) and the one of this
 version give the same verdict (a reason, or None) on every reply built here and on every single changed, removed or
-added byte of each. The reasons differ in their words, in three ways only, which the test names. Positive control: a
+added byte of each, on a day before 2029-01-01, but for SHA-512/224 and SHA3-224, which 0.18.0 admits on no day. The reasons differ in their words, in three ways only, which the test names. Positive control: a
 rule that lets SHA-1 through differs."""
 import collections
 import os
@@ -19,6 +19,9 @@ from omega_evidence import _tsa_keyid as KI  # noqa: E402
 
 _SIGNER_DIGESTS_0160 = frozenset("2.16.840.1.101.3.4.2.%d" % n for n in range(1, 11))
 _WEAK_DIGESTS_0160 = {"1.2.840.113549.2.2": "MD2", "1.2.840.113549.2.4": "MD4", "1.2.840.113549.2.5": "MD5", "1.3.14.3.2.26": "SHA-1"}
+
+
+DAY = "2028-12-31"
 
 
 def weak_signer_digest_0160(tsr):
@@ -87,23 +90,24 @@ class TheSameVerdictAs0160(unittest.TestCase):
             for v in variants(b):
                 old, now = weak_signer_digest_0160(v), new(v)
                 n += 1
-                different += (old is None) != (now is None)
+                different += (old is None) != (now is None or "made over SHA-512/224 " in now or "made over SHA3-224 " in now)
                 pairs[(_words(old), _words(now))] += 1
         return n, different, pairs
 
     def test_the_same_verdict_and_the_three_changes_of_words(self):
-        n, different, pairs = self.compare(KI.weak_signer_digest)
+        n, different, pairs = self.compare(lambda v: KI.weak_signer_digest(v, DAY))
         self.assertGreater(n, 30000)
         self.assertEqual(different, 0)
         over = "the token's signature is made over X (SignerInfo digestAlgorithm)"
         not_read = "the token's SignerInfo is not read"
         self.assertEqual(set(pairs), {(None, None), (not_read, not_read), (over + ": not taken since 0.16.0", over),
-                                      ("the token has no SignerInfo", not_read), (not_read, "the reply is not read")})
+                                      ("the token has no SignerInfo", not_read), (not_read, "the reply is not read"),
+                                      (None, over + ", admitted on no day")})
         self.assertTrue(all(pairs.values()))
 
     def test_positive_control_a_rule_without_sha1_differs(self):
         from omega_evidence._nucleo import openssl as core
-        _, different, _ = self.compare(lambda v: None if bytes.fromhex("2b0e03021a") in v else core.weak_token_signature(v))
+        _, different, _ = self.compare(lambda v: None if bytes.fromhex("2b0e03021a") in v else core.weak_token_signature(v, at=DAY))
         self.assertGreater(different, 1000)
 
 

@@ -90,7 +90,7 @@ class Identity:
 
 # Ed25519 keys and R values that OpenSSL's cofactorless verify accepts: with the identity key R=identity, S=0 is a valid
 # signature on every message (measured 25/09/2026); with any small-order key a signature on any message can be built by
-# choosing R (26/09/2026). 0.17.0: the check is ed25519_order of the common core (_nucleo/, omega-nucleo-comune 0.7.0): a
+# choosing R (26/09/2026). 0.17.0: the check is ed25519_order of the common core (_nucleo/): a
 # key that does not decode (y >= p, x = 0 with the sign bit set, no root), of small order or of mixed order, and an R that
 # does not decode or is of small order. The fixed list of 10 keys of 0.x it replaces is a subset. The same checks are in
 # the Go, Java and JS verifiers.

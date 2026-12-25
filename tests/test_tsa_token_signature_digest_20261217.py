@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -57,11 +58,14 @@ class TheSignersDigest(unittest.TestCase):
                     self.assertIn(f"made over {name} ", why)
 
     def test_the_list_of_digests_is_closed(self):
-        """SHA-2 and SHA-3 pass; any other identifier is refused by its number, a digest or not. Positive control,
+        """SHA-2 and SHA-3 pass, those of 224 bits by the day; any other identifier is refused by its number, a digest or not. Positive control,
         measured on 7884846: each of the seven below gave None, and openssl reads the first three as SHA-1, MD5, MD4"""
-        for n in range(1, 11):
+        for n in range(1, 11):   # 0.18.0: SHA-224 (4) before 2029-01-01, SHA-512/224 (5) and SHA3-224 (7) on no day
             for sid in (0x30, 0x80):
-                self.assertIsNone(KI.weak_signer_digest(reply_with_digest("60864801650304020%x" % n, sid)), n)
+                self.assertEqual([KI.weak_signer_digest(reply_with_digest("60864801650304020%x" % n, sid), day) is None
+                                  for day in ("2028-12-31", "2029-01-01")], {4: [True, False], 5: [False] * 2, 7: [False] * 2}.get(n, [True] * 2), n)
+        with mock.patch.object(KI, "day_of", lambda t: {None: "2029-01-01"}[t]):   # no day given: that of the check
+            self.assertIn("SHA-224", KI.weak_signer_digest(reply_with_digest("608648016503040204", 0x30)))
         for dotted, oid in (("1.2.840.113549.1.1.5", "2a864886f70d010105"),     # sha1WithRSAEncryption
                             ("1.2.840.113549.1.1.4", "2a864886f70d010104"),     # md5WithRSAEncryption
                             ("1.2.840.113549.1.1.3", "2a864886f70d010103"),     # md4WithRSAEncryption

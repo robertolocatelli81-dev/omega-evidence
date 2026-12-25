@@ -5,4 +5,4 @@
 Standard library only; a module imports at most another of this folder, by a relative name: a copy works as a
 package of its own (`<pkg>/_nucleo/`) inside any work, without a new dependency."""
 
-__version__ = "0.7.0"
+__version__ = "0.9.1"

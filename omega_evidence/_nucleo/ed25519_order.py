@@ -22,8 +22,9 @@ JDK four. The rules here, applied before the library's equation:
   S*B = R + k*A puts R in it too, so the cofactorless equation refuses it. A library on the cofactored equation
   accepts it: these rules do not make such a library agree with the others on that R.
 
-One scalar multiplication by L per distinct key (callers cache it), three doublings per R. Written from RFC 8032 5.1
-(constants, 5.1.3 decoding, 5.1.4 addition). Not constant time: public values only."""
+One scalar multiplication by L per distinct key (callers cache it), three doublings per R. With PyNaCl installed
+(optional), a key libsodium's crypto_core_ed25519_is_valid_point takes needs no multiplication here: see NATIVE.
+Written from RFC 8032 5.1 (constants, 5.1.3 decoding, 5.1.4 addition). Not constant time: public values only."""
 p = 2 ** 255 - 19
 L = 2 ** 252 + 27742317777372353535851937790883648493   # the order of the base point (RFC 8032 section 3)
 d = (-121665 * pow(121666, p - 2, p)) % p
@@ -86,8 +87,39 @@ def is_neutral(P):
     return X % p == 0 and (Y - Z) % p == 0
 
 
+def _native_or_none(valid):
+    """`valid` (libsodium's crypto_core_ed25519_is_valid_point) if it answers as key_problem on 17 keys known here:
+    the base point taken; the 8 points of order dividing 8, the base point plus each of the 7 not neutral, and an
+    encoding with y >= p refused. A library that answers otherwise is not used (None): key_problem then works in Python
+    alone. libsodium before 1.0.21 (PyNaCl up to 1.6.1) takes B + (0, -1), a key of mixed order: it is not used."""
+    if valid is None:
+        return None
+    b = (4 * pow(5, p - 2, p) % p).to_bytes(32, "little")   # RFC 8032 5.1: B, y = 4/5
+    t = decode(bytes.fromhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"))   # of order 8
+    refused, T = [(p + 1).to_bytes(32, "little"), encode(NEUTRAL)], t
+    for _ in range(7):   # the multiples of t: every point of order 2, 4 or 8, alone and added to B
+        refused += [encode(T), encode(add(decode(b), T))]
+        T = add(T, t)
+    try:
+        ok = valid(b) and not any(valid(k) for k in refused)
+    except Exception:   # a library that raises on one of the keys is not used
+        return None
+    return valid if ok else None
+
+
+try:   # optional, PyNaCl >= 1.6.2 (libsodium): about 17 times faster on a key in the subgroup; the rules stay here
+    from nacl.bindings import crypto_core_ed25519_is_valid_point as _valid
+except Exception:
+    _valid = None
+NATIVE = _native_or_none(_valid)
+
+
 def key_problem(pub):
-    """None when the 32-octet key is usable; else key_not_decodable, small_order_key or mixed_order_key."""
+    """None when the 32-octet key is usable; else key_not_decodable, small_order_key or mixed_order_key.
+    With NATIVE, a key it takes (canonical, on the curve, not of small order, in the subgroup of order L) is None
+    without the scalar multiplication; any other key is answered here, so that the reason is the one written below."""
+    if NATIVE is not None and isinstance(pub, (bytes, bytearray)) and len(pub) == 32 and NATIVE(bytes(pub)):
+        return None
     A = decode(pub)
     if A is None:
         return "key_not_decodable"
