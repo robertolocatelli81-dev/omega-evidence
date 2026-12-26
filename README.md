@@ -554,7 +554,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (26 December 2026)
+### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
 
 - **A path with a key that is too weak (security).** Until 0.17.0 openssl was given every certificate with `-auth_level 1`, which
   looks at no key of an RSA modulus of 1024 bits or of the curves secp256k1 and P-224. Measured on 2026-12-25 on 0.17.0 with OpenSSL
