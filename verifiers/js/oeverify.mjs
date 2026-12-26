@@ -594,9 +594,9 @@ function main(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = norm(argv[i]);
     if (a === "--require-pq" || a === "--require-signed") { opts[a] = true; continue; }
-    if (VALUE.has(a)) { const v = argv[i + 1]; if (badValue(v)) usage(); opts[a] = v; i++; continue; }
+    if (VALUE.has(a)) { const v = argv[i + 1]; if (badValue(v) || Object.hasOwn(opts, a)) usage(); opts[a] = v; i++; continue; }   // 0.18.0: given once
     const eq = a.indexOf("=");   // --flag=value, the form Python's argparse and Go's flag accept (one grammar in the four)
-    if (eq > 0 && VALUE.has(a.slice(0, eq))) { const v = a.slice(eq + 1); if (badValue(v)) usage(); opts[a.slice(0, eq)] = v; continue; }
+    if (eq > 0 && VALUE.has(a.slice(0, eq))) { const v = a.slice(eq + 1); if (badValue(v) || Object.hasOwn(opts, a.slice(0, eq))) usage(); opts[a.slice(0, eq)] = v; continue; }
     if (a.startsWith("-") || pack !== null) usage();
     pack = a;
   }

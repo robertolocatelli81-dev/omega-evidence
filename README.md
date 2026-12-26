@@ -608,6 +608,9 @@ very function registered) the layer is reported present-but-unverifiable (never 
   the head not checked; so did `--pubkey ""`, `--epochs ""` and `--tsa-ca ""`, and, on Python 3.9 to 3.11, whose argparse drops it,
   `--anchored-head=--`. An empty value is refused now, exit 2 (`--agent-kid ""` and `--recorder-kid ""` were exit 1; `--tombstone-kid ""` was exit 0, an empty name among the deleting authorities;
   `--prior-tail-hash ""` stays exit 1, not a hash). A prefix of an option is refused too: `--draft` was taken for `--draft-reading`, `--allow-l` for `--allow-legacy-03` (measured on 2026-12-26 on 0.17.0's options). The pack CLIs already refused both.
+- **An option with a value given twice is a usage error, exit 2**, in the four pack verifiers and in `python -m omega_evidence.interop.aat`.
+  Up to 0.17.0 the last one was taken and nothing said of the first: `--expect-pq-key A --expect-pq-key B` pinned B alone. The options made
+  to be repeated (`--key`, `--tombstone-kid`) are as before.
 - **A timestamp with the hour 24 in an Agent Audit Trail chain** is refused on every Python ("not a valid calendar date/time"): Python 3.14 reads
   `24:00:00`, which RFC 3339 §5.6 does not have, and there the chain was valid. `aat.completeness_statement` and `aat.close_record` raise on a
   timestamp that is not RFC 3339, such as `2026-W49-2T00:00:00Z`: from Python 3.11 on they made a record that the verifier refuses.

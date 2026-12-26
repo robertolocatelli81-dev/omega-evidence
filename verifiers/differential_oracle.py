@@ -841,7 +841,11 @@ def _main(tmp):
            "cli-help": ["--help"], "cli-h": ["-h"],
            "cli-one-dash-abbreviation": ["-ledg", valid], "cli-one-dash-short": ["-l", valid],
            # r13: a REPEATED value flag — Go's flag.Visit and argparse saw the final value only (Go even ate -require-pq as a value)
-           "cli-repeated-flag-empty-first": ["--ledger", "", "--ledger", valid], "cli-repeated-flag-as-value-first": ["--ledger", "--require-pq", "--ledger", valid]}   # r5: argparse resolved -l / -ledg by prefix (a verdict in Python alone)   # r3: argparse answered --help with exit 0 while the three said usage
+           "cli-repeated-flag-empty-first": ["--ledger", "", "--ledger", valid], "cli-repeated-flag-as-value-first": ["--ledger", "--require-pq", "--ledger", valid],
+           # 0.18.0: a value flag given twice, both values good: the last was taken in the four, the first dropped in silence
+           "cli-repeated-ledger": ["--ledger", valid, "--ledger", valid], "cli-repeated-ledger-eq": ["--ledger=" + valid, "--ledger", valid],
+           "cli-repeated-trust-store": ["--trust-store", valid, "--trust-store=" + valid],
+           "cli-repeated-pq-key": ["--expect-pq-key", "AAAA", "--expect-pq-key", "BBBB"]}   # r5: argparse resolved -l / -ledg by prefix (a verdict in Python alone)   # r3: argparse answered --help with exit 0 while the three said usage
     cli["cli-other-dash-spelling-verdict"] = ["--other-dash"]   # r4: -ledger in Python/Node, --ledger in Go/Java → a verdict, the same flag
     if only:
         cli = {}

@@ -45,6 +45,14 @@ func main() {
 		os.Exit(2)
 	}
 	args := os.Args[1:]
+	given := map[string]bool{} // 0.18.0: a value flag is given once; package flag keeps the last of two
+	once := func(name string) {
+		if given[name] {
+			fmt.Fprintf(os.Stderr, "usage: -%s given more than once\n", name)
+			os.Exit(2)
+		}
+		given[name] = true
+	}
 	for i := 0; i < len(args); i++ { // no "--" terminator, no value on a boolean flag: the other three CLIs refuse them (one grammar in the four)
 		a := args[i]
 		if a == "--" || strings.HasPrefix(a, "-require-pq=") || strings.HasPrefix(a, "--require-pq=") ||
@@ -60,6 +68,7 @@ func main() {
 				fmt.Fprintf(os.Stderr, "usage: -%s needs a value (got %q)\n", k, v)
 				os.Exit(2)
 			}
+			once(name[:eq])
 			continue
 		}
 		if name == "ledger" || name == "trust-store" || name == "expect-pq-key" { // r13: EVERY occurrence — flag.Visit sees the final value only,
@@ -72,6 +81,7 @@ func main() {
 				}())
 				os.Exit(2)
 			}
+			once(name)
 			i++
 		}
 	}

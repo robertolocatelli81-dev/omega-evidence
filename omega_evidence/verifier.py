@@ -800,11 +800,30 @@ def write_receipt(text: str, utf8: bool = False) -> bool:
         return False
 
 
+class _Once(argparse._StoreAction):
+    """An option with a value is given once: of two, argparse keeps the last and says nothing of the first."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        if option_string is not None:
+            if self.dest in parser._given:
+                raise argparse.ArgumentError(self, "given more than once")
+            parser._given.add(self.dest)
+        super().__call__(parser, namespace, values, option_string)
+
+
 class CliParser(argparse.ArgumentParser):
     """argparse with its output through the writers above (0.11.3). The usage and error lines go to stderr with a write
     that never raises (argparse's own: with stderr full the interpreter's last flush exited 120; with stderr closed the
     usage went to STDOUT, and the exit was 1 on Python 3.9 and 3.11 — measured 13/10/2026); the exit code stays 2. `-h`
     prints the help as the command's output: not written whole, the exit is 74."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for action in (None, "store"):   # what add_argument makes, of the groups too
+            self.register("action", action, _Once)
+
+    def parse_known_args(self, args=None, namespace=None):
+        self._given = set()
+        return super().parse_known_args(args, namespace)
 
     def print_usage(self, file=None):   # argparse calls it only from error(), meaning stderr
         _say(self.format_usage())

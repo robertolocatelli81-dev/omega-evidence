@@ -546,11 +546,12 @@ public class OeVerify {
     static String val(String[] args, int k) { if (k >= args.length || args[k].isEmpty() || args[k].startsWith("-")) usage(); return args[k]; }   // "" or a flag as a value: usage (21/09/2026)
     static void usage() { System.err.println("usage: java OeVerify.java <pack.json> [-ledger L] [-trust-store T] [-expect-pq-key B64] [-require-pq] [-require-signed]"); System.exit(2); }
     static void run(String[] args) throws Exception {
-        String pack = null, ledger = "", trust = "", epq = ""; boolean reqPQ = false, reqSigned = false;
+        String pack = null, ledger = "", trust = "", epq = ""; boolean reqPQ = false, reqSigned = false; Set<String> given = new HashSet<>();
         for (int k = 0; k < args.length; k++) {
             String a = args[k]; String v = null; if (a.startsWith("--") && a.length() > 2) a = a.substring(1);   // r4: -flag and --flag alike
             int eq = a.indexOf('=');
             if (eq > 0 && a.startsWith("-")) { v = a.substring(eq + 1); a = a.substring(0, eq); }   // -flag=value (one grammar in the four)
+            if ((a.equals("-ledger") || a.equals("-trust-store") || a.equals("-expect-pq-key")) && !given.add(a)) { usage(); return; }   // 0.18.0: given once
             try {
                 switch (a) {
                     case "-ledger": ledger = v != null ? val(new String[]{v}, 0) : val(args, ++k); break;
