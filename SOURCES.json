@@ -47,7 +47,7 @@
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",
-      "pinned": "7f2abea28a98e2c5972e202340a13456ccaf144d",
+      "pinned": "3a7df4c2342df09924bbeb16306a82e8c337def3",
       "why": "this check itself (.github/workflows/sources-drift.yml checks out fonti.py at this commit)"
     },
     {
