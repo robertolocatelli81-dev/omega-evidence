@@ -618,6 +618,9 @@ very function registered) the layer is reported present-but-unverifiable (never 
   raises `OSError` (`timestamp.verify`, the times of a sigstore bundle). Measured on Linux with the text layer and the error of Windows put in place.
 - **The common core** is omega-nucleo-comune 0.10.0 (commit 4794457); the CI checks it against the signed tag. **A change for callers:** `reason`
   gains the words above.
+  Security, from the core 0.10.0 (its rule 8): of a DER structure 65536 elements at one level and 128 octets of an object
+  identifier are read, no more; a token with more is refused (`the token's SignerInfo is not read`). Measured on 2026-12-26 with the core's `weak_token_signature` on a token of 16 MiB filled with elements of
+  2 octets: with the core 0.9.1 no reason, 4.1 s and a peak of 839 MiB for the process; now the refusal, 0.1 s and 239 MiB.
 - `tests/test_unreadable_entries_20261225.py`, `tests/test_tsa_keys_20261225.py` and `tests/test_silent_cli_20261226.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
 
 ### 0.17.0 — Agent Audit Trail -04 … -12; Ed25519 keys of mixed order and R of small order; the common core (21 December 2026)
