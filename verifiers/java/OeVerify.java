@@ -492,7 +492,7 @@ public class OeVerify {
                 if (cur != null && (!cur.pubkey.equals(pk) || (cur.pq != null && pq != null && !cur.pq.equals(pq)))) { ok[0] = false; return st; }
                 TrustEntry t = new TrustEntry(); t.pubkey = pk; t.pq = pq != null ? pq : (cur != null ? cur.pq : null); st.put(sid, t); }
             else if ("rotate".equals(act)) { TrustEntry t = new TrustEntry(); t.pubkey = pk; t.pq = pq; st.put(sid, t); }
-            else if ("revoke".equals(act)) { TrustEntry cur = st.get(sid); if (cur != null) cur.revoked = true; }
+            else if ("revoke".equals(act)) { TrustEntry cur = st.get(sid); if (cur == null) { ok[0] = false; return st; } cur.revoked = true; }   // it revokes nothing: a broken store, as in Python
         }
         return st;
     }

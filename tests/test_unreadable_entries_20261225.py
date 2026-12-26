@@ -63,6 +63,33 @@ class Trust(Base):
                 with self.assertRaisesRegex(ValueError, says):
                     trust.TrustRegistry(store)
 
+    def test_a_revoke_of_a_signer_the_registry_does_not_know_breaks_the_store(self):
+        """`TrustRegistry.revoke` raises on a signer it does not know, so such a record was written by something else: it revokes
+        nothing, and "acme " may be meant for "acme". Until 0.17.0, and in the first 0.18.0 draft, the pack stayed trusted-signed."""
+        idt = signing.Identity("acme")
+        p = self.j("p.json")
+        pack.write_pack(p, pack.build_pack("k", {"a": 1}, "scope: NOT a proof of anything else"))
+        pack.sign_pack(p, idt)
+        mine = {"action": "trust", "signer_id": "acme", "pubkey": idt.public_key_b64}
+        broken = "trust store broken: a revoke record of a signer the registry does not know"
+        for n, (records, authenticated, says) in enumerate((
+                ([mine], True, None), ([mine, {"action": "revoke", "signer_id": "acme"}], False, None),
+                ([mine, {"action": "revoke", "signer_id": "acme"}, {"action": "revoke", "signer_id": "acme"}], False, None),
+                ([mine, {"action": "revoke", "signer_id": "acme "}], False, broken), ([mine, {"action": "revoke", "signer_id": " acme"}], False, broken),
+                ([mine, {"action": "revoke", "signer_id": "Acme"}], False, broken), ([mine, {"action": "revoke", "signer_id": "bob"}], False, broken),
+                ([{"action": "revoke", "signer_id": "acme"}, mine], False, broken))):
+            store = self.j(f"u{n}.jsonl")
+            for rec in records:
+                Ledger(store).append(rec)
+            r = verify_pack(p, trust_store=store)
+            self.assertIs(r["authenticated"], authenticated, records[1:])
+            self.assertEqual([x["status"] for x in r["layers"] if x["layer"] == "trusted-signer"], ["PASS" if authenticated else "FAIL"], records[1:])
+            if says:
+                with self.assertRaisesRegex(ValueError, says):
+                    trust.TrustRegistry(store)
+        with self.assertRaises(KeyError):                             # the writer never makes one
+            trust.TrustRegistry(self.j("w.jsonl")).revoke("acme ")
+
 
 class Governance(Base):
     def test_the_export_refuses_an_entry_whose_kind_is_not_read(self):

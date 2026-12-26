@@ -109,7 +109,9 @@ class TrustRegistry:
                                 "revoked": False, "since": d.get("ts")}
         elif act == "rotate":
             self._state[sid] = {"pubkey": d.get("pubkey"), "pq_pubkey": d.get("pq_pubkey"), "revoked": False, "since": d.get("ts")}
-        elif act == "revoke" and sid in self._state:
+        elif act == "revoke":
+            if sid not in self._state:   # mirror revoke(), which raises: it revokes nothing, and may be the name of a trusted signer written wrongly
+                raise ValueError("trust store broken: a revoke record of a signer the registry does not know")
             self._state[sid]["revoked"] = True
             self._state[sid]["reason"] = d.get("reason")
 

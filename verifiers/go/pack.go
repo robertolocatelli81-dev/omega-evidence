@@ -395,9 +395,11 @@ func trustState(path string) (map[string]*trustEntry, bool) {
 		case "rotate":
 			st[sid] = &trustEntry{pubkey: pk, pqPubkey: pq}
 		case "revoke":
-			if cur := st[sid]; cur != nil {
-				cur.revoked = true
+			cur := st[sid]
+			if cur == nil { // it revokes nothing: a broken store, as in Python
+				return st, false
 			}
+			cur.revoked = true
 		}
 	}
 	return st, true

@@ -330,6 +330,20 @@ def build_cases(d):
     for nm, act in (("list", {"action": ["revoke"]}), ("missing", {}), ("null", {"action": None}), ("misspelled", {"action": "Revoke"}), ("control", {"action": "revoke"})):
         ta = mk("trust-action-" + nm); sign_declared(ta, idt); st_a = os.path.join(d, "trust_action_" + nm + ".jsonl"); trust.TrustRegistry(st_a).trust("acme", idt.public_key_b64)
         Ledger(st_a).append(dict(act, signer_id="acme", reason="x")); cases["trust-action-" + nm] = (ta, ["--trust-store", st_a], None)
+    # 0.18.0: a revoke of a signer the store does not know revokes nothing (TrustRegistry.revoke raises): it may be the name of a
+    # trusted signer written wrongly, and the four passed over it (trusted-signed). A broken store in the four.
+    for nm, sid, first in (("space", "acme ", False), ("case", "Acme", False), ("other", "bob", False), ("before-its-trust", "acme", True)):
+        tu = mk("trust-revoke-unknown-" + nm); sign_declared(tu, idt); st_u = os.path.join(d, "trust_revoke_unknown_" + nm + ".jsonl")
+        if first:
+            Ledger(st_u).append({"action": "revoke", "signer_id": sid, "reason": "x"})
+        Ledger(st_u).append({"action": "trust", "signer_id": "acme", "pubkey": idt.public_key_b64})
+        if not first:
+            Ledger(st_u).append({"action": "revoke", "signer_id": sid, "reason": "x"})
+        cases["trust-revoke-unknown-" + nm] = (tu, ["--trust-store", st_u], None)
+    # the case of r5 that no longer needs a revoke of "__proto__" before it: a signer named as a member of Object.prototype
+    tts = mk("trust-toString-alone"); sign_declared(tts, pid); st_t = os.path.join(d, "trust_tostring.jsonl")
+    Ledger(st_t).append({"action": "trust", "signer_id": "toString", "pubkey": pid.public_key_b64})
+    cases["trust-toString-alone"] = (tts, ["--trust-store", st_t], None)
     return cases
 
 

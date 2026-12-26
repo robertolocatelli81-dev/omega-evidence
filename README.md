@@ -66,6 +66,8 @@ Rule (0.14.0, the same in the four verifiers):
   also true for the `signed` tier, i.e. for a signature by any key under any `signer_id` (measured 20/11/2026).
 - Every record of a trust registry has the `action` `trust`, `rotate` or `revoke`; one with another value, or without it, is a
   broken store (0.18.0), as one with an unreadable `signer_id` or key already is: it may be a revocation that cannot be read.
+  So is a `revoke` of a signer the registry does not know (0.18.0): it revokes nothing, and may be the name of a trusted signer
+  written wrongly. `TrustRegistry.revoke` has always refused to write one.
 - A trust registry given (`--trust-store`, `trust_store=`) asks for an identity, so it requires a signature: a pack
   with no signature sidecar, or with a signature whose algorithm this verifier cannot check, is a FAIL, as with
   `--require-signed`. Until 0.13.0 both were exit 0 with no `trusted-signer` layer (measured 20/11/2026).
@@ -552,7 +554,7 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
 
-### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (25 December 2026)
+### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (26 December 2026)
 
 - **A path with a key that is too weak (security).** Until 0.17.0 openssl was given every certificate with `-auth_level 1`, which
   looks at no key of an RSA modulus of 1024 bits or of the curves secp256k1 and P-224. Measured on 2026-12-25 on 0.17.0 with OpenSSL
@@ -561,7 +563,8 @@ very function registered) the layer is reported present-but-unverifiable (never 
   of an SD-JWT VC (RSA 1024 and secp256k1, of an intermediate or an anchor) and the certificate chain of a sigstore bundle
   (secp256k1). The verifier gives the roots, so it takes a root it trusts that has, or has under it, such a key. Now openssl gets only the
   certificates whose key is admitted, by rule 6 of omega-nucleo-comune's "A check by openssl" (`_nucleo/`): RSA of 1900 bits or more
-  (below 3000 before 2029-01-01), ECDSA on P-256, P-384, P-521 and the brainpool r1 curves of those sizes, Ed25519, Ed448, ML-DSA,
+  (below 3000 before 2029-01-01) with a public exponent over 2^16 (ETSI TS 119 312 §6.2.2.1; of the 148 roots of a Debian store, three
+  RSA keys of 2048 bits are refused for their exponent, 3 or 43147, with the reason `weak_key`: measured on 2026-12-26), ECDSA on P-256, P-384, P-521 and the brainpool r1 curves of those sizes, Ed25519, Ed448, ML-DSA,
   SLH-DSA of 192 and 256 bits. A refusal says "left out, key not admitted on <day>: <reasons>". A certificate of such a key beside the path
   changes nothing.
 - **Two certificates of one intermediate.** openssl builds on the first certificate with the issuer's name and does not go back: with
@@ -578,6 +581,9 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - **A trust registry record whose action cannot be read (security).** Until 0.17.0 the four verifiers passed over a record whose `action` is absent,
   not a string or not one of the three: with `["revoke"]` or `"Revoke"` for a signer trusted before, its pack was still
   `trusted-signed` (measured on 2026-12-25). It is a broken store now: `trusted-signer` FAIL. `TrustRegistry` has never written such a record.
+  A `revoke` of a signer the registry does not know was passed over too: with `"acme "` or `"Acme"` for the trusted `acme`, or with the
+  `revoke` written before the signer's `trust`, the pack was still `trusted-signed` in the four verifiers (measured on 2026-12-26 on
+  0.17.0). It is a broken store now, as `TrustRegistry.revoke`, which raises on such a signer, never writes one.
 - **What was passed over in silence, in Python.** `aat.from_omega` left out an entry whose `kind` is absent or not a string: it raises, as for an action it
   does not know (an anchor of `anchor_pack`, which has no `kind`, and an entry of another kind are left out as before).
   `AgentEvidenceLog.stats` counts such entries (`kind_unreadable`) and is then not `all_consistent`. `aat.completeness_statement` raises on a record

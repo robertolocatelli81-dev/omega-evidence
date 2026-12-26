@@ -356,7 +356,8 @@ function trustState(path) {
       if (cur && (cur.pubkey !== d.pubkey || (cur.pq && d.pq_pubkey !== undefined && cur.pq !== d.pq_pubkey))) return { ok: false, st };
       st[sid] = { pubkey: d.pubkey, pq: d.pq_pubkey !== undefined ? d.pq_pubkey : (cur ? cur.pq : undefined), revoked: false }; }
     else if (d.action === "rotate") st[sid] = { pubkey: d.pubkey, pq: d.pq_pubkey, revoked: false };
-    else if (d.action === "revoke" && st[sid]) st[sid].revoked = true;
+    else if (!st[sid]) return { ok: false, st };   // a revoke of a signer the registry does not know revokes nothing: a broken store, as in Python
+    else st[sid].revoked = true;
   }
   return { ok, st };
 }

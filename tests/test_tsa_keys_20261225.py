@@ -196,6 +196,7 @@ class TsaKeys(Base):
 
     def test_a_long_file_of_anchors(self):
         """only the certificates a chain can hold are judged; a file openssl does not load is refused as before"""
+        self.assertEqual(KI.FEW, 8)                                   # the number the README gives ("more than 8")
         p, noise = Path(self.td), Path(self.td)
         others = b"".join(KI._pem(cross(noise, noise, subject="other %d" % n)) for n in range(KI.FEW - 1))
         K._run(K.EXE, "req", "-new", "-x509", "-key", noise.j("ca.key"), "-out", noise.j("stranger.crt"), "-subj", "/CN=stranger", "-days", "2",
