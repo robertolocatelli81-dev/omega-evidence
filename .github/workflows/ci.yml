@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 5   # at most five macOS jobs at a time on the account (docs.github.com/en/actions/reference/limits)
       matrix:
         os: [ubuntu, macos-latest, windows-latest]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # 3.14: the release build runs "3.x"
