@@ -1,8 +1,8 @@
 {
   "files": {
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "NOTICE": "4257222f9e06dc29aa9b876e913f339418a694f62fa819ccb6aaa34c81781591",
-    "__init__.py": "8a704cd7c434717486921b934a0f770c4039b5c14f4fd6b0aa30e80f1c75a123",
+    "NOTICE": "66fa332bc773bafcbf79d29e7d78bd4b0637531d36a8136eb7de5dd4310fd6e5",
+    "__init__.py": "c0612de68516e9723f5563771c77a866e44a07b7dc24652d30faf359af213814",
     "bell_beacon.py": "c4394a8927e12c19e86ce38f2544ac050364f3ce1b65bbf9bb5d97f082067b32",
     "canonical.py": "54e4e48081575a4f15b394bc4347ef96702c088ae14b861aaefa3109be6aff91",
     "ed25519_order.py": "300307edff1d069096a5645183819b7a4821bea32b0b3b04adb2cecb21205235",
@@ -12,11 +12,11 @@
     "jsonio.py": "b9162ddd9a719d77ec6092ad4629cc9eff8b5ebd777c8a50cccedf3504ee3a9a",
     "longterm.py": "365b8722cbac5cd0604b51e66e1fcebe09d97212fa8f30c00728997efc6139eb",
     "mldsa.py": "89d5e442e4fc1b2f90ba550ba0d566dd1f0a4c946401757dab4bb48026f6bf97",
-    "openssl.py": "d8d4b4f62841b329c87e2177372ced8932c05c619f4120287a54a9cd2dba838e",
+    "openssl.py": "a7c38bf6d21951a4e7dcf7bdbb3847c7fe8e8f0ad7aed16de05d8b93f61e1ae5",
     "programs.py": "485153a7d908345f55693e87e90ad5baab35d467f02370d86e16422a51806fa3",
     "registry.py": "fc40e977e5e819fc520bf6a40c5b9334524bf6f3ae58aea644b950d1ee9017a0"
   },
   "format": "omega-nucleo-manifest/1",
-  "nucleo_commit": "7500c14a4222af49dc7b2d05eeb6d487109111d2",
-  "nucleo_version": "0.9.1"
+  "nucleo_commit": "4794457023305f446ab41a4f7ffb2944a2a68be0",
+  "nucleo_version": "0.10.0"
 }

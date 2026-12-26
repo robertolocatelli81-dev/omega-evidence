@@ -482,7 +482,7 @@ year)` says by which year the last time-stamp must be renewed — it reads the s
 the certificates the token carries (not those of the trust anchor, and without verifying the token: the answer carries
 `token_verified: false` in every branch, and a token that only names a post-quantum algorithm reads as acceptable — use
 it on a record `verify_evidence_record` has accepted) and dates them with
-the registry of omega-nucleo-comune 0.9.1, copied unmodified into `omega_evidence/_nucleo` by
+the registry of omega-nucleo-comune 0.10.0, copied unmodified into `omega_evidence/_nucleo` by
 `nucleo_sync.py` (NIST IR 8547, final, October 2026, Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030,
 disallowed after 2035; ML-DSA and SLH-DSA have no end year) — a schedule, not a forecast; an algorithm the registry has
 no name for, and a time that is only asserted, are `due`); Ed25519 with an optional post-quantum
@@ -616,7 +616,7 @@ very function registered) the layer is reported present-but-unverifiable (never 
   timestamp that is not RFC 3339, such as `2026-W49-2T00:00:00Z`: from Python 3.11 on they made a record that the verifier refuses.
 - **Windows.** A ledger line ends with LF, not CR LF, which the verifiers read as the same ledger; an instant after the year 3000 no longer
   raises `OSError` (`timestamp.verify`, the times of a sigstore bundle). Measured on Linux with the text layer and the error of Windows put in place.
-- **The common core** is omega-nucleo-comune 0.9.1 (commit 7500c14); the CI checks it against the signed tag. **A change for callers:** `reason`
+- **The common core** is omega-nucleo-comune 0.10.0 (commit 4794457); the CI checks it against the signed tag. **A change for callers:** `reason`
   gains the words above.
 - `tests/test_unreadable_entries_20261225.py`, `tests/test_tsa_keys_20261225.py` and `tests/test_silent_cli_20261226.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
 

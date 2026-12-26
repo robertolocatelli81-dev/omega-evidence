@@ -6,7 +6,8 @@ Unified from ap2-evidence-pack `_run_openssl`, `_crashed`, `_anchors_above` (com
 `_tsa_keyid.anchors_above` (dac3d5b) and agent-payment-chain `apc_registry._signing_cas` (498b715); DIFFERENZE.md.
 The keys of a path (rule 6, 0.8.0): after pq-scitt `_problema_chiave` (df7d15e), read here from the DER; an EdDSA key is
 a point of the subgroup of order L (0.9.0), by ed25519_order and ed448_order; an RSA key passes the tests of NIST
-SP 800-89 5.3.3 (0.9.0)."""
+SP 800-89 5.3.3 (0.9.0). `token_time` (rule 7, 0.10.0): after pq-scitt `_accuratezza`, `_tempo`, `_tstinfo` and
+omega-sigillo-strati `_read`."""
 import base64
 import binascii
 import datetime
@@ -15,7 +16,7 @@ import math
 import os
 import re
 import subprocess
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from . import ed448_order, ed25519_order
 from .programs import run_program, which_absolute
@@ -90,12 +91,17 @@ SIGNER_DIGESTS = {"2.16.840.1.101.3.4.2.%d" % n: v for n, v in (
     (9, ("SHA3-384", 384)), (10, ("SHA3-512", 512)))}
 
 
+# rule 8 (0.10.0): an element of 2 octets costs the list below some 70; a token of 16 MiB of them took 595 MiB
+DER_ITEMS = 65536   # of one level: a token of up to 128 KiB never has more
+OID_OCTETS = 128    # one arc of n octets takes a time growing with n^2 (2.8 s at 128 KiB)
+
+
 def _der_items(buf: bytes) -> List[Tuple[int, bytes]]:
     """Every TLV of `buf`: [(tag, value)]. DER only: low tag numbers, definite length in its shortest form, the elements
-    fill `buf` exactly; ValueError otherwise."""
+    fill `buf` exactly, DER_ITEMS at most; ValueError otherwise."""
     out, i, n = [], 0, len(buf)
     while i < n:
-        if i + 2 > n or buf[i] & 0x1F == 0x1F:
+        if i + 2 > n or buf[i] & 0x1F == 0x1F or len(out) == DER_ITEMS:
             raise ValueError("not DER")
         tag, ln, i = buf[i], buf[i + 1], i + 2
         if ln & 0x80:
@@ -113,7 +119,7 @@ def _der_items(buf: bytes) -> List[Tuple[int, bytes]]:
 
 
 def _oid(v: bytes) -> str:
-    if not v or v[-1] & 0x80:
+    if not v or v[-1] & 0x80 or len(v) > OID_OCTETS:
         raise ValueError("not an OID")
     arcs, x = [], 0
     for b in v:
@@ -166,6 +172,82 @@ def weak_token_signature(reply: bytes, *, at: str) -> Optional[str]:
     except ValueError:
         return "the token's SignerInfo is not read"
     return None
+
+
+# rule 7 (0.10.0): the time a token states, RFC 3161 2.4.2 (updated by RFC 5816, which leaves it as it is)
+TIME_REASONS = ("no_token", "not_read", "gen_time", "accuracy")
+_SIGNED_DATA, _TST_INFO = "1.2.840.113549.1.7.2", "1.2.840.113549.1.9.16.1.4"
+# version, policy, messageImprint, serialNumber, genTime; then accuracy, ordering, nonce, tsa, extensions, each OPTIONAL
+_TST_FIELDS = re.compile(rb"\x02\x06\x30\x02\x18\x30?\x01?\x02?\xa0?\xa1?")
+_GEN_TIME = re.compile(rb"([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})(?:\.([0-9]*[1-9]))?Z")
+
+
+class TokenTimeRefused(ValueError):
+    """The time of a token is not read: `reason` is one of TIME_REASONS."""
+
+    def __init__(self, reason: str):
+        super().__init__("the time of the token is not read: %s" % reason)
+        self.reason = reason
+
+
+class TokenTime(NamedTuple):
+    """Whole microseconds since 1970-01-01T00:00:00Z; accuracy, earliest and latest None when the token states none."""
+    gen_time: int
+    accuracy: Optional[int]
+    earliest: Optional[int]
+    latest: Optional[int]
+
+
+def _inside(item: Tuple[int, bytes], tag: int) -> List[Tuple[int, bytes]]:
+    if item[0] != tag:
+        raise ValueError("another tag")
+    return _der_items(item[1])
+
+
+def token_time(reply: bytes) -> TokenTime:
+    """Rule 7: genTime and accuracy of the token in `reply`, a TimeStampResp, and the interval genTime - accuracy to
+    genTime + accuracy; TokenTimeRefused otherwise. A claim of the token until openssl has verified it."""
+    try:
+        top, = _der_items(bytes(memoryview(reply)))
+        status, *token = _inside(top, 0x30)
+        if _inside(status, 0x30)[0][0] != 0x02:
+            raise ValueError("not a PKIStatusInfo")   # its value is openssl's to judge
+        if token:
+            token, = token
+            kind, content = _inside(token, 0x30)
+            signed, = _inside(content, 0xA0)
+            ctype, wrapped = _inside(_inside(signed, 0x30)[2], 0x30)
+            info, = _inside(wrapped, 0xA0)
+            info, = _inside(info, 0x04)
+            fields = _inside(info, 0x30)
+            if ((kind[0], ctype[0]) != (0x06, 0x06) or (_oid(kind[1]), _oid(ctype[1])) != (_SIGNED_DATA, _TST_INFO)
+                    or fields[0][1] != b"\x01" or not _TST_FIELDS.fullmatch(bytes(t for t, _ in fields))):
+                raise ValueError("not a TSTInfo of version 1")
+    except (ValueError, IndexError):
+        raise TokenTimeRefused("not_read") from None
+    if not token:
+        raise TokenTimeRefused("no_token")
+    try:
+        *when, part = _GEN_TIME.fullmatch(fields[4][1]).groups(b"")
+        whole = datetime.datetime(*map(int, when)) - datetime.datetime(1970, 1, 1)
+    except (AttributeError, ValueError):   # another form; a day or an hour that is not there, a second 60
+        raise TokenTimeRefused("gen_time") from None
+    gen = whole // datetime.timedelta(microseconds=1) + int(part[:6].ljust(6, b"0"))
+    if len(fields) < 6 or fields[5][0] != 0x30:
+        return TokenTime(gen, None, None, None)
+    accuracy, last = 0, -1
+    try:
+        for tag, v in _der_items(fields[5][1]):
+            place = (0x02, 0x80, 0x81).index(tag)   # seconds, millis [0], micros [1]
+            n = int.from_bytes(v, "big")
+            if place <= last or not 1 <= len(v) <= 4 or v[0] & 0x80 or len(v) > 1 and n < 1 << 8 * len(v) - 9:
+                raise ValueError("not one INTEGER of its place, not negative, in its shortest form")
+            if place and not 1 <= n <= 999:
+                raise ValueError("out of range")
+            accuracy, last = accuracy + n * 1000 ** (2 - place), place
+    except ValueError:
+        raise TokenTimeRefused("accuracy") from None
+    return TokenTime(gen, accuracy, gen - accuracy, gen + accuracy + (len(part) > 6))   # digits dropped: the last is not 0
 
 
 def _certificates(pem: bytes) -> List[bytes]:
@@ -255,6 +337,9 @@ KEY_REASONS = ("weak_key", "not_read", "eddsa_point", "rsa_key")
 NOT_READ = ("not_read", "its key is not read")
 ADMITTED = ("RSA of 3000 bits or more (1900 to 2999 bits before 2029-01-01), ECDSA on P-256, P-384, P-521 or "
             "brainpoolP256r1/P384r1/P512r1, Ed25519, Ed448, ML-DSA, or SLH-DSA of 192 or 256 bits")
+_WEAK = ("weak_key", "its key is not admitted (%s)" % ADMITTED)
+# 0.10.0: the reason stays weak_key, the word on which a work runs its second check; the message names the exponent
+_WEAK_EXPONENT = ("weak_key", "its key is not admitted (its RSA exponent is not over 2^16 and under 2^256; %s)" % ADMITTED)
 
 
 def _rsa_problem(n: int, e: int) -> Optional[str]:
@@ -301,6 +386,17 @@ def _modulus_problem(n: int) -> Optional[str]:
     return None
 
 
+def _rsa_key(family: str, n: int, e: int, at: str) -> Optional[Tuple[str, str]]:
+    """Rule 6 for the RSA key (n, e), not negative, on the day `at`: None, or (reason, what)"""
+    why = _rsa_problem(n, e)   # first: on every day
+    if why:
+        return ("rsa_key", "its %s key is refused (%s)" % (family, why))
+    if not 2 ** 16 < e < 2 ** 256:   # TS 119 312 6.2.2.1 (e odd: _rsa_problem)
+        return _WEAK_EXPONENT
+    until = key_size_until(family, n.bit_length())
+    return None if until is None or at < until else _WEAK
+
+
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
@@ -329,7 +425,6 @@ def _key(der: bytes, at: str, work: Optional[List[int]] = None) -> Optional[Tupl
         oid, params = _oid(alg[0][1]), tuple(alg[1:])
     except (ValueError, IndexError):
         return NOT_READ
-    weak = ("weak_key", "its key is not admitted (%s)" % ADMITTED)
     if oid in _RSA:
         family, need = _RSA[oid]
         try:
@@ -344,35 +439,42 @@ def _key(der: bytes, at: str, work: Optional[List[int]] = None) -> Optional[Tupl
             work[0] -= (-(-n.bit_length() // 1024)) ** 3
             if work[0] < 0:
                 return NOT_READ   # more RSA keys than one call tests
-        why = _rsa_problem(n, e)   # first: on every day, whatever the parameters and the sign
-        if why:
-            return ("rsa_key", "its %s key is refused (%s)" % (family, why))
-        if (ne[0][1][0] | ne[1][1][0]) & 0x80:
-            return weak   # a negative INTEGER
-        if params != need if need else len(params) > 1 or params and params[0][0] != 0x30:
-            return weak   # rsaEncryption: NULL; RSASSA-PSS: none, or RSASSA-PSS-params (RFC 4055 3.1)
-        until = key_size_until(family, n.bit_length())
-        # TS 119 312 6.2.2.1: 2^16 < e < 2^256 (e odd: _rsa_problem)
-        return None if (until is None or at < until) and 2 ** 16 < e < 2 ** 256 else weak
+        bad = _rsa_key(family, n, e, at)   # first: whatever the parameters and the sign
+        if not bad and ((ne[0][1][0] | ne[1][1][0]) & 0x80   # a negative INTEGER
+                        # rsaEncryption: NULL; RSASSA-PSS: none, or RSASSA-PSS-params (RFC 4055 3.1)
+                        or (params != need if need else len(params) > 1 or params and params[0][0] != 0x30)):
+            return _WEAK
+        return bad
     if oid == "1.2.840.10045.2.1":   # id-ecPublicKey, RFC 5480: a named curve only
         try:
             size = _CURVES.get(_oid(params[0][1])) if len(params) == 1 and params[0][0] == 0x06 else None
         except ValueError:
             return NOT_READ
         if size is None:
-            return weak   # another curve, explicit parameters (RFC 5480 2.1.1: MUST NOT), none
+            return _WEAK   # another curve, explicit parameters (RFC 5480 2.1.1: MUST NOT), none
         return None if (len(pub) == 1 + 2 * size and pub[:1] == b"\x04"
-                        or len(pub) == 1 + size and pub[:1] in (b"\x02", b"\x03")) else weak
+                        or len(pub) == 1 + size and pub[:1] in (b"\x02", b"\x03")) else _WEAK
     if oid in _RAW:
         if params or len(pub) != _RAW[oid]:
-            return weak
+            return _WEAK
         if work is not None and oid in EDDSA_WORK:
             work[0] -= EDDSA_WORK[oid]
             if work[0] < 0:
                 return NOT_READ   # more keys than one call tests
         why = oid in _POINT and _POINT[oid][1](pub)
         return ("eddsa_point", "its %s key is refused (%s)" % (_POINT[oid][0], why)) if why else None
-    return weak
+    return _WEAK
+
+
+def rsa_key_problem(n: int, e: int, *, at: str) -> Optional[Tuple[str, str]]:
+    """Rule 6 (0.10.0) for an RSA key that is not in a certificate (a JWK, a PEM public key): None when the key (n, e) is
+    admitted on the day `at`, else (reason, message) as path_key_problem gives for a certificate that holds it. n and e
+    are int, bool excluded (TypeError); a negative one is `not_read`. One call takes at most the tests of a modulus of
+    RSA_MAX_BITS; a work that judges many keys sets their number."""
+    _day(at)
+    if type(n) is not int or type(e) is not int:
+        raise TypeError("n and e are int")
+    return NOT_READ if n < 0 or e < 0 else _rsa_key("RSA", n, e, at)
 
 
 def path_key_problem(certs: Sequence[bytes], *, at: str) -> Optional[Tuple[str, str]]:

@@ -21,7 +21,7 @@ include = ["omega_evidence*"]
 
 [tool.setuptools.package-data]
 "omega_evidence.pqbackends" = ["vectors/*.jsonl"]   # 0.12.0: the NIST vectors of the ML-DSA KAT gate ship in the wheel
-"omega_evidence._nucleo" = ["LICENSE", "NOTICE", "NUCLEO_MANIFEST.json"]   # the copy of omega-nucleo-comune 0.9.1
+"omega_evidence._nucleo" = ["LICENSE", "NOTICE", "NUCLEO_MANIFEST.json"]   # the copy of omega-nucleo-comune 0.10.0
 
 [project.scripts]
 omega-evidence-verify = "omega_evidence.verifier:main"
