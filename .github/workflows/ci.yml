@@ -36,6 +36,8 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # five jobs of this matrix at a time, of any system: an account runs five macOS jobs at once
+      # (docs.github.com/en/actions/reference/limits), and other runs of the account share them
       max-parallel: 5
       matrix:
         os: [ubuntu, macos-latest, windows-latest]
