@@ -604,9 +604,9 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - **A `ca_file` of more than 8 certificates.** Only those a chain of this token can hold, by their names, are judged and given to openssl. To
   judge an RSA modulus of 4096 bits took 0.2 s (2026-12-25): the 148 certificates of a Debian system store would take 15 s in all; a
   token under a root added to that store is verified in 0.1 s.
-- **`omega-evidence-aat`, a check left out in silence.** `--anchored-head ""` (an unset variable of a script) passed for "not given": exit 0,
+- **`python -m omega_evidence.interop.aat` (`omega-evidence-aat` in its messages), a check left out in silence.** `--anchored-head ""` (an unset variable of a script) passed for "not given": exit 0,
   the head not checked; so did `--pubkey ""`, `--epochs ""` and `--tsa-ca ""`, and, on Python 3.9 to 3.11, whose argparse drops it,
-  `--anchored-head=--`. An empty value is refused now, exit 2 (`--agent-kid ""` and `--recorder-kid ""` were exit 1;
+  `--anchored-head=--`. An empty value is refused now, exit 2 (`--agent-kid ""` and `--recorder-kid ""` were exit 1; `--tombstone-kid ""` was exit 0, an empty name among the deleting authorities;
   `--prior-tail-hash ""` stays exit 1, not a hash). A prefix of an option is refused too: `--draft` was taken for `--draft-reading`, `--allow-l` for `--allow-legacy-03` (measured on 2026-12-26 on 0.17.0's options). The pack CLIs already refused both.
 - **A timestamp with the hour 24 in an Agent Audit Trail chain** is refused on every Python ("not a valid calendar date/time"): Python 3.14 reads
   `24:00:00`, which RFC 3339 §5.6 does not have, and there the chain was valid. `aat.completeness_statement` and `aat.close_record` raise on a

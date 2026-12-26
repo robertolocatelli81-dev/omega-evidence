@@ -2378,8 +2378,8 @@ def _refuse_empty(p, parser, a) -> None:
     no hash, a problem of the chain (exit 1)"""
     for act in parser._actions:
         v = getattr(a, act.dest, None) if act.option_strings else None
-        if v is not act.default and (act.nargs is None and v == [] or v == "" and act.dest != "prior_tail_hash" or isinstance(v, list) and [] in v):
-            p.error(f"{act.option_strings[-1]} needs a value (got {'' if v == '' else '--'!r})")
+        if v is not act.default and (act.nargs is None and v == [] or v == "" and act.dest != "prior_tail_hash" or isinstance(v, list) and ([] in v or "" in v)):
+            p.error(f"{act.option_strings[-1]} needs a value (got {'' if v == '' or '' in v else '--'!r})")
 
 
 def main(argv: Optional[List[str]] = None) -> int:

@@ -55,12 +55,13 @@ class AatCommandLine(unittest.TestCase):
 
     def test_no_empty_value(self):
         self.assertEqual(self.exit_of("verify", self.chain)[0], 0)      # control
-        flags = ("--pubkey", "--epochs", "--tsa-ca", "--anchored-head", "--agent-kid", "--recorder-kid")
+        flags = ("--pubkey", "--epochs", "--tsa-ca", "--anchored-head", "--agent-kid", "--recorder-kid", "--key", "--tombstone-kid")
         for flag in flags:
             # "--flag=--": argparse makes it a [] on Python 3.9 to 3.11, and passed as absent; on 3.13 it is the value "--"
             for argv in ((flag, ""), (flag + "=",)) + (((flag + "=--",),) if DASHES_LOST else ()):
                 rc, err = self.exit_of("verify", self.chain, *argv)
                 self.assertEqual((rc, f"{flag} needs a value" in err), (2, True), (argv, err))
+        self.assertEqual(self.exit_of("verify", self.chain, "--prior-tail-hash", "")[0], 1)       # no hash: a problem of the chain
 
 
 class EverySystem(unittest.TestCase):

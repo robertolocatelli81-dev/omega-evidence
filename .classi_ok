@@ -20,8 +20,8 @@ C59 omega_evidence/ledger.py:589 0.0 e false non passano: loads_strict rifiuta i
 C81 tests/_ogni_sistema.py:125 figlio nostro non ancora atteso: finché manca wait() resta zombie e /proc/<pid>/stat esiste
 C82 tests/test_receipt_exit74.py:656 TestJava cambia `runtime`: gli stessi casi girano su un altro programma, il verificatore Java
 C96 .github/workflows/ci.yml:147 cryptography==50.0.0 è il minimo dichiarato in pyproject, non un pin da aggiornare
-C111 omega_evidence/pqbackends/mldsa.py:214 os.fdopen chiude da sé il descrittore quando fallisce per codifica o modo (misurato 26/12/2026 su 3.9.25, 3.11.2 e 3.13.1)
-C111 omega_evidence/pqbackends/mldsa.py:241 os.fdopen chiude da sé il descrittore quando fallisce per codifica o modo (misurato 26/12/2026 su 3.9.25, 3.11.2 e 3.13.1)
+C111 omega_evidence/pqbackends/mldsa.py:214 il modo è il letterale "w" e non c'è codifica: qui os.fdopen non fallisce; con una codifica ignota chiude da sé il descrittore, con un modo non valido no (misurato 26/12/2026 su 3.9.25, 3.11.2 e 3.13.15)
+C111 omega_evidence/pqbackends/mldsa.py:241 il modo è il letterale "w" e non c'è codifica: qui os.fdopen non fallisce; con una codifica ignota chiude da sé il descrittore, con un modo non valido no (misurato 26/12/2026 su 3.9.25, 3.11.2 e 3.13.15)
 C115 tests/test_sentry_20261120.py:255 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
 C115 tests/test_sentry_20261120.py:350 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
 C115 tests/test_sentry_20261120.py:391 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
