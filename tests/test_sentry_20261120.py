@@ -1177,6 +1177,7 @@ class TestCallerUrlsNoRedirectBounded(unittest.TestCase):
                 self.assertIn(f"HTTP status {status}", got["stamp"]["note"])
                 self.assertEqual(got["ots"]["submitted"], [])
                 self.assertIn(f"HTTP status {status}", got["ots"]["errors"][0]["error"])
+                self.assertEqual((got["stamp"]["anchored"], got["discover"]["discovered"], got["update"]["applied"]), (False, [], False), status)
                 self.assertIn(f"HTTP status {status}", got["discover"]["reason"])
                 self.assertIn(f"HTTP status {status}", got["update"]["reason"])
             ok = self._four(self.inner, tmp)                         # control: the same servers, no redirect

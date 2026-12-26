@@ -37,6 +37,13 @@
       "why": "ML-DSA in COSE (omega_evidence/interop/aat.py, README)"
     },
     {
+      "id": "ruff",
+      "kind": "pypi",
+      "ref": "ruff",
+      "pinned": "0.17.8",
+      "why": "static check of every push (.github/workflows/ci.yml, job static)"
+    },
+    {
       "id": "omega-nucleo-fonti",
       "kind": "github-commit",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune@main:fonti.py",

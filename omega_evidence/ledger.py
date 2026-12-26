@@ -386,7 +386,7 @@ class Ledger:
             if self.durability == "sync":
                 # comportamento di default INVARIATO: open+write+flush+fsync per entry
                 os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-                with open(self.path, "a", encoding="utf-8") as f:
+                with open(self.path, "a", encoding="utf-8", newline="\n") as f:
                     _lock_file(f.fileno())          # 28/09/2026: one writer at a time on this inode, across processes
                     try:
                         self._resync_locked(f.fileno())
@@ -400,7 +400,7 @@ class Ledger:
                 # batch: handle persistente, fsync ogni batch_size (o su flush/close)
                 if self._fh is None:
                     os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-                    self._fh = open(self.path, "a", encoding="utf-8")
+                    self._fh = open(self.path, "a", encoding="utf-8", newline="\n")
                 _lock_file(self._fh.fileno())
                 try:
                     self._resync_locked(self._fh.fileno())

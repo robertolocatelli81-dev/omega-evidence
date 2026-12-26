@@ -399,8 +399,11 @@ def _rfc3339(ts: str) -> str:
 
 def _parse_ts(ts: str) -> datetime:
     """RFC 3339 → aware datetime for COMPARISON: fraction truncated/padded to 6 digits (Python < 3.11 parses only 3 or 6),
-    a leap second (:60) compared as 59.999999, lowercase t/z accepted."""
+    a leap second (:60) compared as 59.999999, lowercase t/z accepted. Any other text is a ValueError on every Python (0.18.0):
+    fromisoformat reads a week date, a comma or "+01" from Python 3.11 on, and 24:00:00 from 3.14 on."""
     t = str(ts)
+    if not _RFC3339.match(t) or t[11:13] == "24":
+        raise ValueError(f"not RFC 3339 (extended format with offset required): {t!r}")
     t = t[:10] + "T" + t[11:] if len(t) > 10 else t
     t = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], t, count=1)
     if t[17:19] == "60":
@@ -2119,7 +2122,7 @@ class _KeySet:
         return self.by_kid.get(kid)
 
 
-def _es256_verify(rec: Dict[str, Any], sig_b64u: str, pubkey_pem: bytes, msg: bytes) -> Tuple[bool, str]:
+def _es256_verify(sig_b64u: str, pubkey_pem: bytes, msg: bytes) -> Tuple[bool, str]:
     try:
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import ec
@@ -2203,7 +2206,7 @@ def _verify_record_signatures_inner(rec: Dict[str, Any], keyset: _KeySet, rev: i
     msg = _signing_input(rec)
     if not isinstance(rec.get("signature"), str):
         return False, "signature is not a string", False
-    ok, why = (_es256_verify(rec, rec["signature"], key[1], msg) if alg == "ES256" else
+    ok, why = (_es256_verify(rec["signature"], key[1], msg) if alg == "ES256" else
                _ed25519_verify(rec["signature"], key[1], msg) if alg == "Ed25519" else _mldsa_verify(rec["signature"], key[1], msg))
     if not ok:
         return False, why, False
@@ -2214,7 +2217,7 @@ def _verify_record_signatures_inner(rec: Dict[str, Any], keyset: _KeySet, rev: i
         elif not isinstance(rec["signature_classical"], str):
             cok, cwhy = False, "signature_classical is not a string"
         else:
-            cok, cwhy = _es256_verify(rec, rec["signature_classical"], ck[1], msg)
+            cok, cwhy = _es256_verify(rec["signature_classical"], ck[1], msg)
             cwhy = cwhy if cok else f"signature_classical invalid: {cwhy}"
         if not cok and not keyset.hybrid_required:
             return True, f"hybrid: signature_classical NOT valid ({cwhy})", False
@@ -2369,6 +2372,16 @@ def _text_of(data: bytes) -> str:
     return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _refuse_empty(p, parser, a) -> None:
+    """0.18.0: an optional option given "" (an unset variable of a script), or "--", which argparse makes a [] on
+    some versions of Python (3.9 to 3.11), passed for "not given": what it asks for was left out in silence. An empty --prior-tail-hash was never passed over: it is
+    no hash, a problem of the chain (exit 1)"""
+    for act in parser._actions:
+        v = getattr(a, act.dest, None) if act.option_strings else None
+        if v is not act.default and (act.nargs is None and v == [] or v == "" and act.dest != "prior_tail_hash" or isinstance(v, list) and [] in v):
+            p.error(f"{act.option_strings[-1]} needs a value (got {'' if v == '' else '--'!r})")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """`python -m omega_evidence.interop.aat verify <chain.jsonl> [--key kid=file ...] [--pubkey pem] [--agent-kid KID]
     [--require-signatures] [--epochs anchors.json] [--tsa-ca pem]` prints the verdict as JSON (exit 0 only when ok);
@@ -2395,9 +2408,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     def emit(text: str, code: int, utf8: bool = False) -> int:
         return code if write_receipt(text, utf8) else EX_IOERR
-    p = CliParser(prog="omega-evidence-aat")
+    p = CliParser(prog="omega-evidence-aat", allow_abbrev=False)   # each subcommand says it too: it is not inherited
     sub = p.add_subparsers(dest="cmd", required=True)
-    v = sub.add_parser("verify", help=f"verify an AAT chain offline, by one revision of the draft (-{AAT_REVISIONS[0]} ... -{AAT_REVISION})")
+    v = sub.add_parser("verify", allow_abbrev=False, help=f"verify an AAT chain offline, by one revision of the draft (-{AAT_REVISIONS[0]} ... -{AAT_REVISION})")
     v.add_argument("chain", help="JSONL, one record per line, genesis first")
     v.add_argument("--key", action="append", default=[], help="kid=path (P-256 PEM; ML-DSA-65 raw or base64; Ed25519 base64)")
     v.add_argument("--pubkey", help="P-256 public PEM: -03 fallback key (records without signer_kid)")
@@ -2415,9 +2428,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     v.add_argument("--anchored-head", help="HASH:COUNT — an externally anchored head: the record_hash of record COUNT-1 (section 6.3 step 9c)")
     v.add_argument("--heartbeat-tolerance", type=float, default=HEARTBEAT_TOLERANCE, help="a silence longer than this many declared heartbeat intervals is a gap (default 2)")
     v.add_argument("--prior-tail-hash", help="record_hash of the last record of the prior generation, compared with the genesis prior_generation_tail")
-    c = sub.add_parser("csv", help="print the chain as §10.3 CSV (lossy, not authoritative)")
+    c = sub.add_parser("csv", allow_abbrev=False, help="print the chain as §10.3 CSV (lossy, not authoritative)")
     c.add_argument("chain")
     a = p.parse_args(argv)
+    _refuse_empty(p, sub.choices[a.cmd], a)
     try:
         text = _text_of(read_input(a.chain))
         records = from_jsonl(text)

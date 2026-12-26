@@ -604,9 +604,18 @@ very function registered) the layer is reported present-but-unverifiable (never 
 - **A `ca_file` of more than 8 certificates.** Only those a chain of this token can hold, by their names, are judged and given to openssl. To
   judge an RSA modulus of 4096 bits took 0.2 s (2026-12-25): the 148 certificates of a Debian system store would take 15 s in all; a
   token under a root added to that store is verified in 0.1 s.
+- **`omega-evidence-aat`, a check left out in silence.** `--anchored-head ""` (an unset variable of a script) passed for "not given": exit 0,
+  the head not checked; so did `--pubkey ""`, `--epochs ""` and `--tsa-ca ""`, and, on Python 3.9 to 3.11, whose argparse drops it,
+  `--anchored-head=--`. An empty value is refused now, exit 2 (`--agent-kid ""` and `--recorder-kid ""` were exit 1;
+  `--prior-tail-hash ""` stays exit 1, not a hash). A prefix of an option is refused too: `--draft` was taken for `--draft-reading`, `--allow-l` for `--allow-legacy-03` (measured on 2026-12-26 on 0.17.0's options). The pack CLIs already refused both.
+- **A timestamp with the hour 24 in an Agent Audit Trail chain** is refused on every Python ("not a valid calendar date/time"): Python 3.14 reads
+  `24:00:00`, which RFC 3339 §5.6 does not have, and there the chain was valid. `aat.completeness_statement` and `aat.close_record` raise on a
+  timestamp that is not RFC 3339, such as `2026-W49-2T00:00:00Z`: from Python 3.11 on they made a record that the verifier refuses.
+- **Windows.** A ledger line ends with LF, not CR LF, which the verifiers read as the same ledger; an instant after the year 3000 no longer
+  raises `OSError` (`timestamp.verify`, the times of a sigstore bundle). Measured on Linux with the text layer and the error of Windows put in place.
 - **The common core** is omega-nucleo-comune 0.9.1 (commit 7500c14); the CI checks it against the signed tag. **A change for callers:** `reason`
   gains the words above.
-- `tests/test_unreadable_entries_20261225.py` and `tests/test_tsa_keys_20261225.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
+- `tests/test_unreadable_entries_20261225.py`, `tests/test_tsa_keys_20261225.py` and `tests/test_silent_cli_20261226.py`. `test_a_key_or_a_digest_not_read` expects one more failed check for a certificate on secp256k1, its chain.
 
 ### 0.17.0 — Agent Audit Trail -04 … -12; Ed25519 keys of mixed order and R of small order; the common core (21 December 2026)
 

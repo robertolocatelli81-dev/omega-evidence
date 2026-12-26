@@ -45,6 +45,7 @@ DEFAULT_TREE = os.path.dirname(HERE)
 sys.path.insert(0, DEFAULT_TREE)
 from omega_evidence import pack as P, signing  # noqa: E402
 from omega_evidence.ledger import _hash_entry  # noqa: E402
+from omega_evidence._nucleo.programs import which_absolute  # noqa: E402
 
 # the closed lists, copied from the README (not read from a verifier)
 SIG_KEYS = ("signer_id", "sig_alg", "public_key_b64", "fingerprint", "signed_pack_sha3", "signature_b64", "signed_utc", "pq_sig_alg", "pq_public_key_b64", "pq_signature_b64")
@@ -301,8 +302,9 @@ def find_java():
     cands = []
     if os.environ.get("JAVA_HOME"):
         cands.append(os.path.join(os.environ["JAVA_HOME"], "bin"))
-    if shutil.which("javac"):
-        cands.append(os.path.dirname(shutil.which("javac")))
+    javac = which_absolute("javac")
+    if javac:
+        cands.append(os.path.dirname(javac))
     cands += sorted(glob.glob(os.path.expanduser("~/.local/jdk/jdk-*/bin")), reverse=True)
     best = None
     for b in cands:
@@ -322,10 +324,11 @@ def find_java():
 def discover(tree, tmp, only=None, js_override=None):
     """name -> (cmd, cwd). Python runs `-m omega_evidence` from the tree (so THAT tree's package is the one measured)."""
     v = {"python": ([sys.executable, "-m", "omega_evidence"], tree),
-         "js": (["node", js_override or os.path.join(tree, "verifiers", "js", "oeverify.mjs")], None)}
-    if shutil.which("go"):
+         "js": ([which_absolute("node") or "node", js_override or os.path.join(tree, "verifiers", "js", "oeverify.mjs")], None)}
+    go = which_absolute("go")
+    if go:
         out = os.path.join(tmp, "oeverify-go")
-        r = subprocess.run(["go", "build", "-o", out, "./cmd/oeverify"], cwd=os.path.join(tree, "verifiers", "go"), capture_output=True, text=True)
+        r = subprocess.run([go, "build", "-o", out, "./cmd/oeverify"], cwd=os.path.join(tree, "verifiers", "go"), capture_output=True, text=True)
         if r.returncode != 0:
             raise SystemExit("go build failed: " + r.stderr[:400])
         v["go"] = ([out], None)
@@ -420,7 +423,7 @@ def main(argv=None):
         summary = {"mutations": n, "sources": len(srcs), "seed": a.seed, "tree": os.path.abspath(a.tree), "verifiers": sorted(verifiers),
                    "disagreements": disagree, "out_of_class": out_of_class, "silent_pass_on_expected_fail": silent, "unnamed_foreign_key": unnamed,
                    "per_class": per_class, "first_failures": failures}
-        print(json.dumps({k: v for k, v in summary.items() if k != "first_failures"}, indent=1, ensure_ascii=False))
+        print(json.dumps({k: v for k, v in summary.items() if k != "first_failures"}, indent=1))
         for f_ in failures[:12]:
             print("  [BAD]", f_["mutation"], "expected", f_["expected"], f_["results"], "named", f_["named"])
         if a.out:

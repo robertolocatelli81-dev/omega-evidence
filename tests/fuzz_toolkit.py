@@ -144,7 +144,7 @@ def sig_alg_is_classical(b):
     """True when the sidecar declares Ed25519 (absent or "ed25519") or cannot be parsed at all — the shapes on which the
     verifier must judge the signature (PASS/FAIL), never SKIP it. Any other string is judged by P3."""
     try:
-        d = json.loads(b.decode("utf-8"), object_pairs_hook=_dup)
+        d = json.loads(b.decode("utf-8"), object_pairs_hook=_dup, parse_constant=lambda c: _raise("constant"))
     except (ValueError, UnicodeDecodeError, RecursionError):
         return True
     if not isinstance(d, dict):
@@ -171,7 +171,7 @@ def sig_alg_of(b):
 def sig_material(b):
     """The cryptographically bound fields of a signature sidecar (what P1 calls its signed material), or None."""
     try:
-        d = json.loads(b.decode("utf-8"), object_pairs_hook=_dup)
+        d = json.loads(b.decode("utf-8"), object_pairs_hook=_dup, parse_constant=lambda c: _raise("constant"))
     except (ValueError, UnicodeDecodeError, RecursionError):   # a document json cannot even parse is outside the profile
         return None
     if not isinstance(d, dict):

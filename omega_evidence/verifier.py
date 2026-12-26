@@ -551,7 +551,7 @@ UNVERIFIED_NOTE = " — a signature is present but its algorithm is unsupported 
 SIGNED_TIER = "signed by a key NOT checked against a registry (integrity, not identity; signer_id is an unsigned label)"
 
 
-def _decide_authenticity(layers, sig_status, trusted, trust_failed, ledger_ok, ts_status, why=""):
+def _decide_authenticity(layers, sig_status, trusted, trust_failed, ledger_ok, why=""):
     if sig_status == "FAIL":
         layers.append(_layer("authenticity", "FAIL", "producer signature required but absent or not verified" if why == "required"
                              else "producer signature present but invalid"))
@@ -638,12 +638,12 @@ def _verify_pack(layers, path, ledger_path, trust_store, expected_pq_public_key_
         raise RuntimeError("internal error injected by " + INJECT_ENV)
 
     ledger_ok = _check_ledger(path, ledger_path, layers, pack)
-    ts_status = _check_timestamp(path, layers, pack_bytes)
+    _check_timestamp(path, layers, pack_bytes)
     sig_status, trusted, trust_failed, why = _check_signature_and_trust(path, trust_store, layers, expected_pq_public_key_b64,
                                                                         require_pq, pack, require_signed=require_signed)
     if (require_pq or expected_pq_public_key_b64) and sig_status != "PASS":
         layers.append(_layer("pq-signature", "FAIL", "post-quantum layer required but the pack carries no valid classical signature (hybrid = both)"))
-    _decide_authenticity(layers, sig_status, trusted, trust_failed, ledger_ok, ts_status, why)
+    _decide_authenticity(layers, sig_status, trusted, trust_failed, ledger_ok, why)
     roll = _rollup(layers)
     pq_layer = next((ly for ly in layers if ly["layer"] == "pq-signature"), None)
     roll["pq_protected"] = (True if pq_layer and pq_layer["status"] == "PASS"

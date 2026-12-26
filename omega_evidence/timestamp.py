@@ -463,7 +463,7 @@ def _split_pem_certs(pem_text: str):
 
 def _pem_cert_to_der_b64(exe: str, pem: str, d: str) -> Optional[str]:
     f = os.path.join(d, "c.pem")
-    with open(f, "w") as fw:
+    with open(f, "w", encoding="utf-8", newline="\n") as fw:
         fw.write(pem)
     r = subprocess.run(  # nosec B603
         [exe, "x509", "-in", f, "-outform", "DER"], capture_output=True, timeout=15)
@@ -472,7 +472,7 @@ def _pem_cert_to_der_b64(exe: str, pem: str, d: str) -> Optional[str]:
 
 def _cert_field(exe: str, pem: str, d: str, flag: str) -> str:
     f = os.path.join(d, "c.pem")
-    with open(f, "w") as fw:
+    with open(f, "w", encoding="utf-8", newline="\n") as fw:
         fw.write(pem)
     r = subprocess.run(  # nosec B603
         [exe, "x509", "-in", f, "-noout", flag], capture_output=True, text=True, timeout=15)
@@ -482,7 +482,7 @@ def _cert_field(exe: str, pem: str, d: str, flag: str) -> str:
 def _cert_crl_dps(exe: str, pem: str, d: str):
     """URIs listed under 'CRL Distribution Points' only (not the AIA/OCSP URIs)."""
     f = os.path.join(d, "c.pem")
-    with open(f, "w") as fw:
+    with open(f, "w", encoding="utf-8", newline="\n") as fw:
         fw.write(pem)
     txt = subprocess.run(  # nosec B603
         [exe, "x509", "-in", f, "-noout", "-text"], capture_output=True, text=True, timeout=15).stdout or ""
@@ -536,7 +536,8 @@ _POLICIES = {"now": "now", "at_time": "the caller's at_time",
 
 
 def _iso(t: int) -> str:
-    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # by arithmetic: fromtimestamp is gmtime, which on Windows stops at the year 3000 (OSError)
+    return (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=t)).isoformat(timespec="seconds") + "Z"
 
 
 def _gen_time_of_der(tst) -> Optional[int]:

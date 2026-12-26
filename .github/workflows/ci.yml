@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: ruff - unused imports and names, undefined names, syntax errors
         run: |
-          python3 -m venv "$RUNNER_TEMP/ruff" && "$RUNNER_TEMP/ruff/bin/pip" install -q ruff==0.15.12
+          python3 -m venv "$RUNNER_TEMP/ruff" && "$RUNNER_TEMP/ruff/bin/pip" install -q ruff==0.17.8
           "$RUNNER_TEMP/ruff/bin/ruff" check --no-cache --select F,E9 .
       - name: omega_evidence/_nucleo/ is omega-nucleo-comune at its signed tag v0.9.1, unmodified
         run: |

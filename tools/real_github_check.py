@@ -41,6 +41,9 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from omega_evidence._nucleo.programs import which_absolute  # noqa: E402
+
 FIXTURE = os.path.join(HERE, "..", "tests", "fixtures", "real_github_20261118.json")
 PG_ROOT = "https://raw.githubusercontent.com/sigstore/root-signing/main/targets/trusted_root.json"
 
@@ -63,9 +66,11 @@ def _get(url: str) -> bytes:
 def fetch(d: str) -> None:
     fx = json.loads(_read(FIXTURE, "r"))
     os.makedirs(d, exist_ok=True)
-    files = {}
+    files, gh = {}, which_absolute("gh")
+    if gh is None:
+        raise SystemExit("gh (GitHub CLI) not found on an absolute folder of PATH")
     for i, a in enumerate(fx["attestations"]):
-        out = subprocess.run(["gh", "api", a["api"]], capture_output=True, check=True).stdout
+        out = subprocess.run([gh, "api", a["api"]], capture_output=True, check=True).stdout
         files[f"att{i:02d}.json"] = out
     for i, m in enumerate(fx["message_signature_bundles"]):
         files[f"msg{i:02d}_bundle.json"] = _get(m["bundle_url"])
@@ -74,12 +79,12 @@ def fetch(d: str) -> None:
             raise SystemExit(f"artifact digest differs from the fixture: {m['artifact_url']}")
         files[f"msg{i:02d}_artifact"] = art
     files["pg_trusted_root.json"] = _get(PG_ROOT)
-    files["gh_trusted_root.jsonl"] = subprocess.run(["gh", "attestation", "trusted-root"], capture_output=True,
+    files["gh_trusted_root.jsonl"] = subprocess.run([gh, "attestation", "trusted-root"], capture_output=True,
                                                     check=True).stdout
     for name, data in files.items():
         with open(os.path.join(d, name), "wb") as f:
             f.write(data)
-    with open(os.path.join(d, "SHA256SUMS"), "w", encoding="ascii") as f:
+    with open(os.path.join(d, "SHA256SUMS"), "w", encoding="ascii", newline="\n") as f:
         for name in sorted(files):
             f.write(f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n")
 

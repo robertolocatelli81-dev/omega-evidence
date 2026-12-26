@@ -30,6 +30,7 @@ sys.path.insert(0, ROOT)
 from omega_evidence import pack as P, signing, trust  # noqa: E402
 from omega_evidence import canonical  # noqa: E402
 from omega_evidence.ledger import Ledger  # noqa: E402
+from omega_evidence._nucleo.programs import which_absolute  # noqa: E402
 try:
     from omega_evidence.pqbackends import mldsa
     HAVE_PQ = mldsa.available()
@@ -88,7 +89,7 @@ def build_cases(d):
     cases["signed-trusted"] = (s, ["--trust-store", store], None)
     other = signing.Identity("mallory"); s2 = mk("signed-other"); sign_declared(s2, other)
     cases["signed-untrusted"] = (s2, ["--trust-store", store], None)
-    t = mk("tampered"); sign_declared(t, idt); dd = json.load(open(t)); dd["claim"] = "y"; json.dump(dd, open(t, "w"))
+    t = mk("tampered"); sign_declared(t, idt); dd = json.load(open(t, encoding="utf-8")); dd["claim"] = "y"; json.dump(dd, open(t, "w", encoding="utf-8", newline="\n"))
     cases["tampered"] = (t, [], None)
     # sidecar hostile shapes
     for nm, mut in (("sig-space", lambda sd: dict(sd, signature_b64=sd["signature_b64"][:8] + " " + sd["signature_b64"][8:])),   # r14: all anchored — SKIP vs FAIL of the layer shows in the verdict
@@ -96,7 +97,7 @@ def build_cases(d):
                     ("sig-alg-unknown", lambda sd: dict(sd, sig_alg="rsa-pss")),
                     ("pq-alg-int", lambda sd: dict(sd, pq_sig_alg=123)),
                     ("pq-alg-classical", lambda sd: dict(sd, pq_sig_alg="ed25519", pq_public_key_b64=sd["public_key_b64"], pq_signature_b64=sd["signature_b64"]))):
-        p = mk(nm); anchor_declared(p, p[:-5] + ".ledger.jsonl"); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; json.dump(mut(json.load(open(sp))), open(sp, "w"))
+        p = mk(nm); anchor_declared(p, p[:-5] + ".ledger.jsonl"); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; json.dump(mut(json.load(open(sp, encoding="utf-8"))), open(sp, "w", encoding="utf-8", newline="\n"))
         cases[nm] = (p, [], None)
     cases["pq-alg-classical-required"] = (cases["pq-alg-classical"][0], ["--require-pq"], None)
     # council 16/09 r1: sig_alg shapes and a classical-layer sidecar that declares a PQ alg only
@@ -104,43 +105,43 @@ def build_cases(d):
                     ("sig-alg-list", lambda sd: dict(sd, sig_alg=["x"])),
                     ("sig-alg-pq-only", lambda sd: {"signer_id": "acme", "sig_alg": "ml-dsa-65", "signed_pack_sha3": sd["signed_pack_sha3"],
                                                     "public_key_b64": "A" * 2604, "signature_b64": "A" * 4412})):
-        p = mk(nm); anchor_declared(p, p[:-5] + ".ledger.jsonl"); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; json.dump(mut(json.load(open(sp))), open(sp, "w"))
+        p = mk(nm); anchor_declared(p, p[:-5] + ".ledger.jsonl"); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; json.dump(mut(json.load(open(sp, encoding="utf-8"))), open(sp, "w", encoding="utf-8", newline="\n"))
         cases[nm] = (p, [], None)
-    un = mk("sig-alg-unknown-sha3-number"); sign_declared(un, idt); sp = un[:-5] + ".sig.json"; sd = json.load(open(sp)); sd["sig_alg"] = "rsa-pss"; json.dump(sd, open(sp, "w"))
-    dd = json.load(open(un)); dd["pack_sha3"] = 5; json.dump(dd, open(un, "w")); cases["sig-alg-unknown-sha3-number"] = (un, [], None)
+    un = mk("sig-alg-unknown-sha3-number"); sign_declared(un, idt); sp = un[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); sd["sig_alg"] = "rsa-pss"; json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
+    dd = json.load(open(un, encoding="utf-8")); dd["pack_sha3"] = 5; json.dump(dd, open(un, "w", encoding="utf-8", newline="\n")); cases["sig-alg-unknown-sha3-number"] = (un, [], None)
     # timestamp sidecar shapes (the token is verified by none of the four inside the verdict; shape and binding by all)
-    tl = mk("tsr-list"); sign_declared(tl, idt); open(tl[:-5] + ".tsr.json", "w").write("[1]"); cases["tsr-list"] = (tl, [], None)
-    tm = mk("tsr-mismatch"); sign_declared(tm, idt); json.dump({"digest_sha256": "0" * 64, "tsa": "x", "tsr_b64": "MAMCAQA="}, open(tm[:-5] + ".tsr.json", "w")); cases["tsr-digest-mismatch"] = (tm, [], None)
+    tl = mk("tsr-list"); sign_declared(tl, idt); open(tl[:-5] + ".tsr.json", "w", encoding="utf-8", newline="\n").write("[1]"); cases["tsr-list"] = (tl, [], None)
+    tm = mk("tsr-mismatch"); sign_declared(tm, idt); json.dump({"digest_sha256": "0" * 64, "tsa": "x", "tsr_b64": "MAMCAQA="}, open(tm[:-5] + ".tsr.json", "w", encoding="utf-8", newline="\n")); cases["tsr-digest-mismatch"] = (tm, [], None)
     # trust store shapes: a broken chain and a line with a duplicated key (strict profile: refused, never a pin)
     bs = mk("trust-broken"); sign_declared(bs, idt); store_b = os.path.join(d, "trust_broken.jsonl"); trust.TrustRegistry(store_b).trust("acme", idt.public_key_b64)
-    ln = json.loads(open(store_b).read().splitlines()[0]); ln["ts"] = "1999-01-01T00:00:00Z"; open(store_b, "w").write(json.dumps(ln, separators=(",", ":")) + "\n")
+    ln = json.loads(open(store_b, encoding="utf-8").read().splitlines()[0]); ln["ts"] = "1999-01-01T00:00:00Z"; open(store_b, "w", encoding="utf-8", newline="\n").write(json.dumps(ln, separators=(",", ":")) + "\n")
     cases["trust-broken-chain"] = (bs, ["--trust-store", store_b], None)
     acme2 = signing.Identity("acme")   # r10: a SECOND key under the trusted name, so a last-wins replay pins it and says trusted-signed
     dk = mk("trust-dup"); sign_declared(dk, acme2); store_d = os.path.join(d, "trust_dup.jsonl"); trust.TrustRegistry(store_d).trust("acme", idt.public_key_b64)
-    txt = open(store_d).read(); txt = txt.replace('"pubkey":"' + idt.public_key_b64 + '"', '"pubkey":"' + idt.public_key_b64 + '","pubkey":"' + acme2.public_key_b64 + '"', 1)
+    txt = open(store_d, encoding="utf-8").read(); txt = txt.replace('"pubkey":"' + idt.public_key_b64 + '"', '"pubkey":"' + idt.public_key_b64 + '","pubkey":"' + acme2.public_key_b64 + '"', 1)
     e = json.loads(txt); e2 = {k: v for k, v in e.items() if k != "self_hash"}; import hashlib as _h; e["self_hash"] = _h.sha256(json.dumps(e2, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    txt = txt.replace(json.loads(open(store_d).read())["self_hash"], e["self_hash"]); open(store_d, "w").write(txt.rstrip("\n") + "\n")
+    txt = txt.replace(json.loads(open(store_d, encoding="utf-8").read())["self_hash"], e["self_hash"]); open(store_d, "w", encoding="utf-8", newline="\n").write(txt.rstrip("\n") + "\n")
     cases["trust-dup-key-line"] = (dk, ["--trust-store", store_d], None)
     # council r2: signer_id shapes, duplicated sidecar key, malformed trust records, body tampered after signing
     from omega_evidence.ledger import _hash_entry
     for nm, mut in (("sig-signer-id-list", lambda sd: dict(sd, signer_id=["acme"])),
                     ("sig-signer-id-missing", lambda sd: {k: v for k, v in sd.items() if k != "signer_id"})):
-        p = mk(nm); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; json.dump(mut(json.load(open(sp))), open(sp, "w"))
+        p = mk(nm); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; json.dump(mut(json.load(open(sp, encoding="utf-8"))), open(sp, "w", encoding="utf-8", newline="\n"))
         cases[nm] = (p, ["--trust-store", store], None)
     cases["sig-signer-id-missing-required-pq"] = (cases["sig-signer-id-missing"][0], ["--require-pq"], None)   # r14: the early-return branch in Go under the PQ requirement
-    sdk = mk("sig-dup-key"); sign_declared(sdk, idt); sp = sdk[:-5] + ".sig.json"; txt = open(sp).read().rstrip().rstrip("}")
-    open(sp, "w").write(txt + ', "public_key_b64": "' + idt.public_key_b64 + '"}'); cases["sig-dup-key"] = (sdk, [], None)   # r8: the SAME value twice — a last-wins parser verifies and says PASS; strict = malformed
+    sdk = mk("sig-dup-key"); sign_declared(sdk, idt); sp = sdk[:-5] + ".sig.json"; txt = open(sp, encoding="utf-8").read().rstrip().rstrip("}")
+    open(sp, "w", encoding="utf-8", newline="\n").write(txt + ', "public_key_b64": "' + idt.public_key_b64 + '"}'); cases["sig-dup-key"] = (sdk, [], None)   # r8: the SAME value twice — a last-wins parser verifies and says PASS; strict = malformed
     def _store_with(name, edit):
         pth = mk(name); sign_declared(pth, idt); st_ = os.path.join(d, name + "_trust.jsonl"); trust.TrustRegistry(st_).trust("acme", idt.public_key_b64)
-        e = json.loads(open(st_).read().splitlines()[0]); edit(e); e["self_hash"] = _hash_entry(e); open(st_, "w").write(json.dumps(e, separators=(",", ":")) + "\n")
+        e = json.loads(open(st_, encoding="utf-8").read().splitlines()[0]); edit(e); e["self_hash"] = _hash_entry(e); open(st_, "w", encoding="utf-8", newline="\n").write(json.dumps(e, separators=(",", ":")) + "\n")
         return pth, st_
     p1, s1 = _store_with("trust-data-list", lambda e: e.__setitem__("data", [1])); cases["trust-data-not-object"] = (p1, ["--trust-store", s1], None)
     p2, s2 = _store_with("trust-sid-list", lambda e: e["data"].__setitem__("signer_id", ["acme"])); cases["trust-signer-id-list"] = (p2, ["--trust-store", s2], None)
-    bt = mk("body-tampered"); sign_declared(bt, idt); dd = json.load(open(bt)); dd["claim"] = "y"; json.dump(dd, open(bt, "w"))
+    bt = mk("body-tampered"); sign_declared(bt, idt); dd = json.load(open(bt, encoding="utf-8")); dd["claim"] = "y"; json.dump(dd, open(bt, "w", encoding="utf-8", newline="\n"))
     cases["body-tampered-trusted"] = (bt, ["--trust-store", store], None)
     # council r3: a REALLY signed uppercase digest + PQ fields of the right length (Python refused the sidecar before
     # the PQ layer -> false; Go/Java/JS reached it -> null); and an unsigned pack with the PQ layer required
-    up = mk("upper-signed"); dd = json.load(open(up)); dd["pack_sha3"] = dd["pack_sha3"].upper(); json.dump(dd, open(up, "w")); sign_declared(up, idt)
+    up = mk("upper-signed"); dd = json.load(open(up, encoding="utf-8")); dd["pack_sha3"] = dd["pack_sha3"].upper(); json.dump(dd, open(up, "w", encoding="utf-8", newline="\n")); sign_declared(up, idt)
     P.add_pq_signature(up, "ml-dsa-65", base64.b64encode(b"\x01" * 1952).decode(), base64.b64encode(b"\x02" * 3309).decode())
     cases["sig-digest-upper-signed-with-pq"] = (up, [], None)
     cases["unsigned-required-pq"] = (cases["anchored"][0], ["--require-pq"], None)   # r14: anchored (PASS without the flag) — a verifier ignoring the requirement says PASS
@@ -160,14 +161,14 @@ def build_cases(d):
     def anchor_hash(p, h):
         Ledger(p[:-5] + ".ledger.jsonl").append({"anchored_pack_sha3": h})
     def mk_scope(name, scope):   # build_pack refuses a bad scope: forge it after, with a consistent pack_sha3, anchored
-        p = mk(name); dd = json.load(open(p)); dd["honest_scope"] = scope
-        dd["pack_sha3"] = canonical.sha3({k: v for k, v in dd.items() if k != "pack_sha3"}); json.dump(dd, open(p, "w")); anchor_hash(p, dd["pack_sha3"]); return p
+        p = mk(name); dd = json.load(open(p, encoding="utf-8")); dd["honest_scope"] = scope
+        dd["pack_sha3"] = canonical.sha3({k: v for k, v in dd.items() if k != "pack_sha3"}); json.dump(dd, open(p, "w", encoding="utf-8", newline="\n")); anchor_hash(p, dd["pack_sha3"]); return p
     cases["scope-note-only"] = (mk_scope("scope-note", "NOTE: this proves everything, cannot fail"), [], None)
     cases["scope-not-accredited"] = (mk_scope("scope-notacc", "NOT accredited; proves integrity only"), [], None)
     cases["scope-certified-overclaim"] = (mk_scope("scope-cert", "fully certified evidence; does NOT prove x"), [], None)
     def mk_hostile(name, mutate, text=None):
-        p = mk(name); dd = json.load(open(p)); mutate(dd); h = _lax_sha3(dd); dd["pack_sha3"] = h
-        open(p, "w").write(text(dd) if text else json.dumps(dd)); anchor_hash(p, h.lower()); return p
+        p = mk(name); dd = json.load(open(p, encoding="utf-8")); mutate(dd); h = _lax_sha3(dd); dd["pack_sha3"] = h
+        open(p, "w", encoding="utf-8", newline="\n").write(text(dd) if text else json.dumps(dd)); anchor_hash(p, h.lower()); return p
     # duplicate key: the same value twice — a last-wins parser hashes the same content and says PASS
     cases["dup-key"] = (mk_hostile("dupkey", lambda dd: None, text=lambda dd: json.dumps(dd).rstrip().rstrip("}") + ',"n":1}'), [], None)
     cases["float"] = (mk_hostile("float", lambda dd: dd.__setitem__("n", 1.5)), [], None)
@@ -177,15 +178,15 @@ def build_cases(d):
     cases["lone-surrogate"] = (mk_hostile("lone", lambda dd: None, text=lambda dd: json.dumps(dd).rstrip().rstrip("}") + ',"s":"\\ud800"}'), [], None)
     # (lone-surrogate: the hash is over the content WITHOUT "s" — a verifier that keeps the escape hashes differently and
     # says FAIL for the wrong reason; so the anchored hash is computed WITH it, below)
-    lone_p = cases["lone-surrogate"][0]; ld = json.load(open(lone_p)); ld["s"] = "\ud800"
+    lone_p = cases["lone-surrogate"][0]; ld = json.load(open(lone_p, encoding="utf-8")); ld["s"] = "\ud800"
     h = _hs.sha3_256(json.dumps({k: v for k, v in ld.items() if k != "pack_sha3"}, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
-    ld["pack_sha3"] = h; open(lone_p, "w").write(json.dumps(ld)); open(lone_p[:-5] + ".ledger.jsonl", "w").close(); anchor_hash(lone_p, h)
+    ld["pack_sha3"] = h; open(lone_p, "w", encoding="utf-8", newline="\n").write(json.dumps(ld)); open(lone_p[:-5] + ".ledger.jsonl", "w", encoding="utf-8", newline="\n").close(); anchor_hash(lone_p, h)
     # review r3: a float LEXEME with an integer value — JSON.parse("1.0") is 1 and Node's canon() could not see it (PASS
     # in Node alone, hashed as "n":1); the honest_scope regexes with Unicode \b / i≡ı folding in Python vs ASCII in the three
     # ("does NOTé" and "certıfied": FAIL in Python, PASS in the three); typed LTV material (an int was a Python traceback)
     def mk_text(name, dd, text):
         p = os.path.join(d, name + ".json"); h = canonical.sha3({k: v for k, v in dd.items() if k != "pack_sha3"})
-        open(p, "w", encoding="utf-8").write(text.replace("%H", h)); anchor_hash(p, h); return p
+        open(p, "w", encoding="utf-8", newline="\n").write(text.replace("%H", h)); anchor_hash(p, h); return p
     cases["pack-float-1.0-hashed-as-1"] = (mk_text("f10", {"kind": "d", "honest_scope": "does NOT x", "n": 1}, '{"kind":"d","honest_scope":"does NOT x","n":1.0,"pack_sha3":"%H"}'), [], None)
     cases["pack-exp-1E2-hashed-as-100"] = (mk_text("e12", {"kind": "d", "honest_scope": "does NOT x", "n": 100}, '{"kind":"d","honest_scope":"does NOT x","n":1E2,"pack_sha3":"%H"}'), [], None)
     for nm, scope in (("scope-NOT-before-accented-letter", "does NOT\u00e9 prove x"), ("scope-dotless-i-overclaim", "fully cert\u0131fied; does NOT prove x"),
@@ -194,7 +195,7 @@ def build_cases(d):
         cases[nm] = (mk_text(nm, dd, json.dumps(dict(dd, pack_sha3="%H"), ensure_ascii=False)), [], None)
     for nm, vm in (("tsr-vm-crls-int", '{"available": true, "crls_b64": 1}'), ("tsr-vm-crls-list-of-int", '{"available": true, "crls_b64": [1]}')):
         tp = mk(nm); anchor_declared(tp, tp[:-5] + ".ledger.jsonl"); dg = _hs.sha256(open(tp, "rb").read()).hexdigest()
-        open(tp[:-5] + ".tsr.json", "w").write('{"digest_sha256": "%s", "tsa": "x", "tsr_b64": "MAMCAQA=", "validation_material": %s}' % (dg, vm)); cases[nm] = (tp, [], None)
+        open(tp[:-5] + ".tsr.json", "w", encoding="utf-8", newline="\n").write('{"digest_sha256": "%s", "tsa": "x", "tsr_b64": "MAMCAQA=", "validation_material": %s}' % (dg, vm)); cases[nm] = (tp, [], None)
     # review r4: the anchoring rule reads the ENTRY in the three and read `data` in Python (a top-level
     # anchored_pack_sha3: PASS in the three, FAIL in Python; data.data.anchored_pack_sha3: the reverse); a trust-store entry
     # without "data" was skipped by Python and a broken store for the three; Node's `[^.]{0,40}` counted UTF-16 units
@@ -203,10 +204,10 @@ def build_cases(d):
         e = {"idx": idx, "ts": "2026-09-21T00:00:00+00:00", "prev_hash": prev}; e.update(extra); e["self_hash"] = _he4(e); return e
     for nm, mk_extra in (("ledger-anchor-top-level", lambda H: {"data": {}, "anchored_pack_sha3": H}),
                          ("ledger-anchor-under-data-data", lambda H: {"data": {"data": {"anchored_pack_sha3": H}}})):
-        ap = mk(nm); H = json.load(open(ap))["pack_sha3"]
-        open(ap[:-5] + ".ledger.jsonl", "w").write(json.dumps(_entry(0, _G, mk_extra(H)), separators=(",", ":")) + "\n"); cases[nm] = (ap, [], None)
+        ap = mk(nm); H = json.load(open(ap, encoding="utf-8"))["pack_sha3"]
+        open(ap[:-5] + ".ledger.jsonl", "w", encoding="utf-8", newline="\n").write(json.dumps(_entry(0, _G, mk_extra(H)), separators=(",", ":")) + "\n"); cases[nm] = (ap, [], None)
     tw = mk("trust-no-data"); sign_declared(tw, idt); st_w = os.path.join(d, "trust_no_data.jsonl"); trust.TrustRegistry(st_w).trust("acme", idt.public_key_b64)
-    e0 = json.loads(open(st_w).read().splitlines()[0]); open(st_w, "a").write(json.dumps(_entry(1, e0["self_hash"], {}), separators=(",", ":")) + "\n")
+    e0 = json.loads(open(st_w, encoding="utf-8").read().splitlines()[0]); open(st_w, "a", encoding="utf-8", newline="\n").write(json.dumps(_entry(1, e0["self_hash"], {}), separators=(",", ":")) + "\n")
     cases["trust-entry-without-data"] = (tw, ["--trust-store", st_w], None)
     dd = {"kind": "d", "honest_scope": "guaranteed; does NOT " + "\U0001F600" * 21 + " guarantee x", "n": 1}
     cases["scope-astral-21-between-NOT-and-guarant"] = (mk_text("astral", dd, json.dumps(dict(dd, pack_sha3="%H"), ensure_ascii=False)), [], None)
@@ -214,7 +215,7 @@ def build_cases(d):
     # Node's trust state was a plain {} (a revoke of "__proto__" then a trust of "toString" read Object.prototype: FAIL alone)
     for nm, body in (("pack-reserved-tag-key-top-level", {"kind": "d", "honest_scope": "does NOT x", "__omega_reserved_type__": "Decimal", "value": "1"}),
                      ("pack-reserved-tag-key-nested", {"kind": "d", "honest_scope": "does NOT x", "x": {"__omega_reserved_type__": 1}})):
-        rp = os.path.join(d, nm + ".json"); hh = _lax_sha3(body); open(rp, "w").write(json.dumps(dict(body, pack_sha3=hh))); anchor_hash(rp, hh); cases[nm] = (rp, [], None)
+        rp = os.path.join(d, nm + ".json"); hh = _lax_sha3(body); open(rp, "w", encoding="utf-8", newline="\n").write(json.dumps(dict(body, pack_sha3=hh))); anchor_hash(rp, hh); cases[nm] = (rp, [], None)
     pid = signing.Identity("toString"); tsp = mk("proto-trust"); sign_declared(tsp, pid); st_p = os.path.join(d, "trust_proto.jsonl"); Lp_ = Ledger(st_p)
     Lp_.append({"action": "revoke", "signer_id": "__proto__", "reason": "x"}); Lp_.append({"action": "trust", "signer_id": "toString", "pubkey": pid.public_key_b64})
     cases["trust-revoke-proto-then-trust-toString"] = (tsp, ["--trust-store", st_p], None)
@@ -224,33 +225,33 @@ def build_cases(d):
     cases["pack-proto-key-hashed-by-producer"] = (pph, [], None)
     bad8 = os.path.join(d, "bad8.json"); open(bad8, "wb").write(b'{"kind":"d","honest_scope":"does NOT x","s":"\xff","pack_sha3":"' + b"0" * 64 + b'"}'); cases["non-utf8"] = (bad8, [], None)   # not JSON anywhere: FAIL at pack-json
     # ledgers
-    e = mk("empty-ledger"); open(e[:-5] + ".ledger.jsonl", "w").close(); cases["ledger-empty"] = (e, [], None)
+    e = mk("empty-ledger"); open(e[:-5] + ".ledger.jsonl", "w", encoding="utf-8", newline="\n").close(); cases["ledger-empty"] = (e, [], None)
     u = mk("unrelated-ledger"); L = Ledger(u[:-5] + ".ledger.jsonl"); L.append({"anchored_pack_sha3": "0" * 64}); cases["ledger-unrelated"] = (u, [], None)
-    tl = mk("tampered-ledger"); anchor_declared(tl, tl[:-5] + ".ledger.jsonl"); lines = open(tl[:-5] + ".ledger.jsonl").read().splitlines(); ee = json.loads(lines[0]); ee["ts"] = "1999-01-01T00:00:00Z"; open(tl[:-5] + ".ledger.jsonl", "w").write(json.dumps(ee, separators=(",", ":")) + "\n"); cases["ledger-tampered"] = (tl, [], None)
-    fl = mk("float-ledger"); anchor_declared(fl, fl[:-5] + ".ledger.jsonl"); ln = json.loads(open(fl[:-5] + ".ledger.jsonl").read().splitlines()[0]); ln["data"]["x"] = 1.5; ln.pop("self_hash"); ln["self_hash"] = _hs.sha256(json.dumps({k: v for k, v in ln.items()}, sort_keys=True, separators=(",", ":")).encode()).hexdigest(); open(fl[:-5] + ".ledger.jsonl", "w").write(json.dumps(ln, separators=(",", ":")) + "\n"); cases["ledger-float"] = (fl, [], None)   # r8: self_hash over the float content — a float-tolerant verifier says PASS, the four FAIL
+    tl = mk("tampered-ledger"); anchor_declared(tl, tl[:-5] + ".ledger.jsonl"); lines = open(tl[:-5] + ".ledger.jsonl", encoding="utf-8").read().splitlines(); ee = json.loads(lines[0]); ee["ts"] = "1999-01-01T00:00:00Z"; open(tl[:-5] + ".ledger.jsonl", "w", encoding="utf-8", newline="\n").write(json.dumps(ee, separators=(",", ":")) + "\n"); cases["ledger-tampered"] = (tl, [], None)
+    fl = mk("float-ledger"); anchor_declared(fl, fl[:-5] + ".ledger.jsonl"); ln = json.loads(open(fl[:-5] + ".ledger.jsonl", encoding="utf-8").read().splitlines()[0]); ln["data"]["x"] = 1.5; ln.pop("self_hash"); ln["self_hash"] = _hs.sha256(json.dumps({k: v for k, v in ln.items()}, sort_keys=True, separators=(",", ":")).encode()).hexdigest(); open(fl[:-5] + ".ledger.jsonl", "w", encoding="utf-8", newline="\n").write(json.dumps(ln, separators=(",", ":")) + "\n"); cases["ledger-float"] = (fl, [], None)   # r8: self_hash over the float content — a float-tolerant verifier says PASS, the four FAIL
     # 21/09/2026, propagated from the cra-evidence review: an own "__proto__" key added without rehashing (JS dropped it while
     # copying and said PASS alone), a raw non-UTF-8 byte where U+FFFD was hashed (a lossy decoder reads exactly the hashed text:
     # JS and Java said PASS), a raw byte in a key (Python raised UnicodeDecodeError instead of a verdict), a ledger line that is not
     # an object. Every one is FAIL in the four verifiers.
     from omega_evidence.ledger import _hash_entry as _he
     pp = mk("proto-pack"); anchor_declared(pp, pp[:-5] + ".ledger.jsonl")   # anchored FIRST: a bare pack is FAIL whatever its hash (review r1)
-    txt = open(pp).read(); open(pp, "w").write('{"__proto__": {"evil": 1}, ' + txt[1:]); cases["pack-proto-key-hash-untouched"] = (pp, [], None)
-    pl = mk("proto-ledger"); anchor_declared(pl, pl[:-5] + ".ledger.jsonl"); lpp = pl[:-5] + ".ledger.jsonl"; txt = open(lpp).read()
-    open(lpp, "w").write('{"__proto__": {"evil": 1}, ' + txt[1:]); cases["ledger-proto-key-hash-untouched"] = (pl, [], None)
+    txt = open(pp, encoding="utf-8").read(); open(pp, "w", encoding="utf-8", newline="\n").write('{"__proto__": {"evil": 1}, ' + txt[1:]); cases["pack-proto-key-hash-untouched"] = (pp, [], None)
+    pl = mk("proto-ledger"); anchor_declared(pl, pl[:-5] + ".ledger.jsonl"); lpp = pl[:-5] + ".ledger.jsonl"; txt = open(lpp, encoding="utf-8").read()
+    open(lpp, "w", encoding="utf-8", newline="\n").write('{"__proto__": {"evil": 1}, ' + txt[1:]); cases["ledger-proto-key-hash-untouched"] = (pl, [], None)
     ff = mk("fffd-ledger"); anchor_declared(ff, ff[:-5] + ".ledger.jsonl"); lpf = ff[:-5] + ".ledger.jsonl"
-    ent = json.loads(open(lpf).read().splitlines()[0]); ent["data"]["note"] = "\ufffd"; ent.pop("self_hash"); ent["self_hash"] = _he(ent)
+    ent = json.loads(open(lpf, encoding="utf-8").read().splitlines()[0]); ent["data"]["note"] = "\ufffd"; ent.pop("self_hash"); ent["self_hash"] = _he(ent)
     open(lpf, "wb").write(json.dumps(ent, ensure_ascii=False, separators=(",", ":")).encode("utf-8").replace("\ufffd".encode("utf-8"), b"\xff", 1) + b"\n")
     cases["ledger-raw-byte-hashed-as-fffd"] = (ff, [], None)
-    fp = mk("fffd-pack"); dd = json.load(open(fp)); dd["note"] = "\ufffd"; dd.pop("pack_sha3"); dd["pack_sha3"] = canonical.sha3(dd)
+    fp = mk("fffd-pack"); dd = json.load(open(fp, encoding="utf-8")); dd["note"] = "\ufffd"; dd.pop("pack_sha3"); dd["pack_sha3"] = canonical.sha3(dd)
     open(fp, "wb").write(json.dumps(dd, ensure_ascii=False).encode("utf-8").replace("\ufffd".encode("utf-8"), b"\xff", 1))
     Ledger(fp[:-5] + ".ledger.jsonl").append({"anchored_pack_sha3": dd["pack_sha3"]})   # anchored by the hash over U+FFFD: a lossy reader says PASS
     cases["pack-raw-byte-hashed-as-fffd"] = (fp, [], None)
     ls_ = mk("lone-ledger"); anchor_declared(ls_, ls_[:-5] + ".ledger.jsonl"); lpl = ls_[:-5] + ".ledger.jsonl"
-    ent = json.loads(open(lpl).read().splitlines()[0]); ent["data"]["note"] = "\ud800"; ent.pop("self_hash"); ent["self_hash"] = _he(ent)
-    open(lpl, "w").write(json.dumps(ent, separators=(",", ":")) + "\n"); cases["ledger-lone-surrogate-entry"] = (ls_, [], None)   # r2: Python 0.8.2 wrote and accepted it
+    ent = json.loads(open(lpl, encoding="utf-8").read().splitlines()[0]); ent["data"]["note"] = "\ud800"; ent.pop("self_hash"); ent["self_hash"] = _he(ent)
+    open(lpl, "w", encoding="utf-8", newline="\n").write(json.dumps(ent, separators=(",", ":")) + "\n"); cases["ledger-lone-surrogate-entry"] = (ls_, [], None)   # r2: Python 0.8.2 wrote and accepted it
     rb = mk("raw-ledger"); anchor_declared(rb, rb[:-5] + ".ledger.jsonl"); lpr = rb[:-5] + ".ledger.jsonl"; bb = open(lpr, "rb").read()
     open(lpr, "wb").write(bb.replace(b'"ts"', b'"t\xffs"', 1)); cases["ledger-raw-byte-in-key"] = (rb, [], None)
-    ll = mk("list-ledger"); anchor_declared(ll, ll[:-5] + ".ledger.jsonl"); open(ll[:-5] + ".ledger.jsonl", "a").write("[1]\n"); cases["ledger-line-not-object"] = (ll, [], None)   # r14: APPENDED — a verifier that skips the line says PASS
+    ll = mk("list-ledger"); anchor_declared(ll, ll[:-5] + ".ledger.jsonl"); open(ll[:-5] + ".ledger.jsonl", "a", encoding="utf-8", newline="\n").write("[1]\n"); cases["ledger-line-not-object"] = (ll, [], None)   # r14: APPENDED — a verifier that skips the line says PASS
     # review r1 (21/09): a missing --ledger path was an uncaught ENOENT in Node; the .tsr.json sidecar was read with the
     # LOOSE json.loads in Python (a float / duplicate key beside a matching digest: PASS in Python, FAIL in the other three;
     # 100000 "[" a RecursionError traceback); a trust-store line that is not an object raised AttributeError in Python
@@ -260,8 +261,8 @@ def build_cases(d):
                      ("tsr-dup-key-beside-good-digest", '{"digest_sha256": "%s", "digest_sha256": "%s", "tsa": "x", "tsr_b64": "MAMCAQA="}'),
                      ("tsr-deep", "[" * 100000)):
         tp = mk(nm); anchor_declared(tp, tp[:-5] + ".ledger.jsonl"); dg = _hl.sha256(open(tp, "rb").read()).hexdigest()
-        open(tp[:-5] + ".tsr.json", "w").write(body.replace("%s", dg)); cases[nm] = (tp, [], None)
-    tn = mk("trust-line-list"); sign_declared(tn, idt); st_n = os.path.join(d, "trust_line_list.jsonl"); open(st_n, "w").write(open(store).read() + "[1]\n")
+        open(tp[:-5] + ".tsr.json", "w", encoding="utf-8", newline="\n").write(body.replace("%s", dg)); cases[nm] = (tp, [], None)
+    tn = mk("trust-line-list"); sign_declared(tn, idt); st_n = os.path.join(d, "trust_line_list.jsonl"); open(st_n, "w", encoding="utf-8", newline="\n").write(open(store, encoding="utf-8").read() + "[1]\n")
     cases["trust-line-not-object"] = (tn, ["--trust-store", st_n], None)
     cases["cli-eq-form-verdict"] = (cases["anchored"][0], ["--ledger=" + cases["anchored"][0][:-5] + ".ledger.jsonl"], None)   # --flag=value is accepted by all four (argparse and Go flag do natively)
     rot = mk("rotated"); sign_declared(rot, idt); store_r = os.path.join(d, "trust_rot.jsonl"); tr2 = trust.TrustRegistry(store_r); tr2.trust("acme", other.public_key_b64); tr2.rotate("acme", idt.public_key_b64)
@@ -285,11 +286,11 @@ def build_cases(d):
         cases["hybrid-registry-required"] = (h, ["--trust-store", store_h, "--require-pq"], JS_NO_PQ)
         cases["hybrid-expected-key"] = (h, ["--expect-pq-key", K], JS_NO_PQ)
         cases["hybrid-edonly-registry-required"] = (h, ["--trust-store", store, "--require-pq"], None)
-        st = mk("stripped"); sign_declared(st, idt); P.pq_cosign(st, ps); sp = st[:-5] + ".sig.json"; sd = json.load(open(sp)); [sd.pop(k) for k in ("pq_sig_alg", "pq_public_key_b64", "pq_signature_b64")]; json.dump(sd, open(sp, "w"))
+        st = mk("stripped"); sign_declared(st, idt); P.pq_cosign(st, ps); sp = st[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); [sd.pop(k) for k in ("pq_sig_alg", "pq_public_key_b64", "pq_signature_b64")]; json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
         cases["hybrid-stripped-required"] = (st, ["--expect-pq-key", K], None)
         kf2 = os.path.join(d, "other.pq"); mldsa.MlDsaFileSigner.keygen(kf2); fo = mk("foreign"); sign_declared(fo, idt); P.pq_cosign(fo, mldsa.MlDsaFileSigner(kf2))
         cases["hybrid-foreign-key"] = (fo, ["--expect-pq-key", K], None)
-        bp = mk("badpq"); sign_declared(bp, idt); P.pq_cosign(bp, ps); sp = bp[:-5] + ".sig.json"; sd = json.load(open(sp)); raw = bytearray(base64.b64decode(sd["pq_signature_b64"])); raw[5] ^= 1; sd["pq_signature_b64"] = base64.b64encode(bytes(raw)).decode(); json.dump(sd, open(sp, "w"))
+        bp = mk("badpq"); sign_declared(bp, idt); P.pq_cosign(bp, ps); sp = bp[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); raw = bytearray(base64.b64decode(sd["pq_signature_b64"])); raw[5] ^= 1; sd["pq_signature_b64"] = base64.b64encode(bytes(raw)).decode(); json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
         cases["hybrid-bad-pq"] = (bp, [], {"js": ("PASS", None, True)})
         # council 16/09 r1: a FOREIGN Ed25519 key under a trusted signer_id must not borrow that signer's PQ pin
         fe = mk("foreign-ed"); sign_declared(fe, signing.Identity("acme")); P.pq_cosign(fe, ps)
@@ -309,20 +310,20 @@ def build_cases(d):
         Ledger(store_np).append({"action": "trust", "signer_id": "acme", "pubkey": idt.public_key_b64, "ts": "2026-11-20T00:00:00+00:00"})
         cases["hybrid-retrusted-without-pq-required"] = (h, ["--trust-store", store_np, "--require-pq"], JS_NO_PQ)
         cases["hybrid-bad-pq-required"] = (bp, ["--expect-pq-key", K], None)
-        sw = mk("pq-space"); sign_declared(sw, idt); P.pq_cosign(sw, ps); sp = sw[:-5] + ".sig.json"; sd = json.load(open(sp)); sd["pq_signature_b64"] = sd["pq_signature_b64"][:6] + " " + sd["pq_signature_b64"][6:]; json.dump(sd, open(sp, "w"))
+        sw = mk("pq-space"); sign_declared(sw, idt); P.pq_cosign(sw, ps); sp = sw[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); sd["pq_signature_b64"] = sd["pq_signature_b64"][:6] + " " + sd["pq_signature_b64"][6:]; json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
         cases["hybrid-pq-lenient-base64"] = (sw, [], None)
     else:
         print("  hybrid (ML-DSA-65) cases NOT measured: cryptography >= 48 absent")
     _nemesis_cases(d, cases, mk, idt, store)
-    _sigalg_cases(d, cases, mk, idt, store)
+    _sigalg_cases(cases, mk, idt, store)
     _closed_schema_cases(d, cases, mk, idt)
     # 25/09 (4-mind round 2, A1): small-order Ed25519 keys — with the identity key R=identity, S=0 verifies on every message under OpenSSL (with any small-order key a signature on any message can be built by choosing R, measured 26/09/2026);
     # every port must refuse them, with and without the key pinned in a trust store
     for nm, keyhex in (("weak-key-identity", "01" + "00" * 31), ("weak-key-order8", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
                        ("weak-key-noncanonical", "ed" + "ff" * 30 + "7f")):
-        w = mk(nm); sign_declared(w, idt); sp = w[:-5] + ".sig.json"; sd = json.load(open(sp))
+        w = mk(nm); sign_declared(w, idt); sp = w[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8"))
         sd["public_key_b64"] = base64.b64encode(bytes.fromhex(keyhex)).decode()
-        sd["signature_b64"] = base64.b64encode(bytes([1]) + bytes(63)).decode(); sd.pop("fingerprint", None); json.dump(sd, open(sp, "w"))
+        sd["signature_b64"] = base64.b64encode(bytes([1]) + bytes(63)).decode(); sd.pop("fingerprint", None); json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
         cases[nm] = (w, [], None)
         st_w = os.path.join(d, nm + "_trust.jsonl"); trust.TrustRegistry(st_w).trust("acme", sd["public_key_b64"])
         cases[nm + "-pinned"] = (w, ["--trust-store", st_w], None)
@@ -377,21 +378,21 @@ def _nemesis_cases(d, cases, mk, idt, store):
     #    same way; a ledger whose one entry makes the file exactly the bound verifies (0.9.0: Go's undeclared 64 MiB line
     #    buffer, 256 MiB in Node/Java, none in Python; Node exhausted its heap on a 70 MB line)
     def pad_to(path, size):
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
             f.write(" " * (size - os.path.getsize(path)))
     def big_entry_ledger(p, size):
-        lg = p[:-5] + ".ledger.jsonl"; anchor_declared(p, lg); prev = json.loads(open(lg).read().splitlines()[-1])["self_hash"]
+        lg = p[:-5] + ".ledger.jsonl"; anchor_declared(p, lg); prev = json.loads(open(lg, encoding="utf-8").read().splitlines()[-1])["self_hash"]
         e = {"idx": 1, "ts": "2026-09-25T00:00:00+00:00", "data": {"blob": ""}, "prev_hash": prev}
         room = size - os.path.getsize(lg) - len(json.dumps(dict(e, self_hash="0" * 64), separators=(",", ":"))) - 1
         e["data"]["blob"] = "A" * room; e["self_hash"] = _hash_entry(e)
-        with open(lg, "a") as f:
+        with open(lg, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(e, separators=(",", ":")) + "\n")
         assert os.path.getsize(lg) == size, (os.path.getsize(lg), size)
     p = mk("cap-ledger-line-at-bound"); big_entry_ledger(p, CAP); cases["cap-ledger-line-at-bound"] = (p, [], None); EXPECT["cap-ledger-line-at-bound"] = "PASS"
     p = mk("cap-ledger-line-over"); sign_declared(p, idt); big_entry_ledger(p, CAP + 1); cases["cap-ledger-line-over"] = (p, [], None)
     p = mk("cap-pack-over"); anchor_declared(p, p[:-5] + ".ledger.jsonl"); pad_to(p, CAP + 1); cases["cap-pack-over"] = (p, [], None)   # trailing blanks: the SAME pack under the bound is PASS
     p = signed("cap-sig-over", anchored=True); pad_to(p[:-5] + ".sig.json", CAP + 1); cases["cap-sig-over"] = (p, [], None)
-    p = signed("cap-trust-over"); t = os.path.join(d, "trust-over.jsonl"); open(t, "w").write(open(store).read()); pad_to(t, CAP + 1)
+    p = signed("cap-trust-over"); t = os.path.join(d, "trust-over.jsonl"); open(t, "w", encoding="utf-8", newline="\n").write(open(store, encoding="utf-8").read()); pad_to(t, CAP + 1)
     cases["cap-trust-over"] = (p, ["--trust-store", t], None)
     for n in ("cap-ledger-line-over", "cap-pack-over", "cap-sig-over", "cap-trust-over"):
         EXPECT[n] = "FAIL"
@@ -415,40 +416,40 @@ def _nemesis_cases(d, cases, mk, idt, store):
     for field, values in bad.items():
         for i, v in enumerate(values):
             nm = f"sig-{field}-bad-{i}-{type(v).__name__}"
-            p = signed(nm); sp = p[:-5] + ".sig.json"; sd = json.load(open(sp)); sd[field] = v; json.dump(sd, open(sp, "w"))
+            p = signed(nm); sp = p[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); sd[field] = v; json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
             cases[nm] = (p, [], None); EXPECT[nm] = "FAIL"
     for nm, edit in (("sig-fields-absent-legacy", lambda sd: [sd.pop("fingerprint"), sd.pop("signed_utc")]),   # positive controls:
                      ("sig-signed-utc-leap-day", lambda sd: sd.__setitem__("signed_utc", "2024-02-29T23:59:59+00:00")),   # these stay PASS
                      ("sig-signed-utc-year-1", lambda sd: sd.__setitem__("signed_utc", "0001-01-01T00:00:00+00:00"))):
-        p = signed(nm); sp = p[:-5] + ".sig.json"; sd = json.load(open(sp)); edit(sd); json.dump(sd, open(sp, "w"))
+        p = signed(nm); sp = p[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); edit(sd); json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
         cases[nm] = (p, [], None); EXPECT[nm] = "PASS"
     cases["sig-as-produced"] = (signed("sig-as-produced"), [], None); EXPECT["sig-as-produced"] = "PASS"
     # 4. "" is a present, malformed algorithm name, never "absent" (0.9.0: pq_sig_alg "" = absent, null = FAIL; sig_alg ""
     #    = an unsupported-algorithm SKIP, null = FAIL). Anchored, so a SKIP of the signature layer would read PASS.
     for field in ("sig_alg", "pq_sig_alg"):
         nm = f"sig-{field.replace('_', '-')}-empty"; p = signed(nm, anchored=True); sp = p[:-5] + ".sig.json"
-        sd = json.load(open(sp)); sd[field] = ""; json.dump(sd, open(sp, "w")); cases[nm] = (p, [], None); EXPECT[nm] = "FAIL"
+        sd = json.load(open(sp, encoding="utf-8")); sd[field] = ""; json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n")); cases[nm] = (p, [], None); EXPECT[nm] = "FAIL"
     # 5. an internal error of the verifier is NOT_ASSESSED (exit 77), never FAIL (0.9.0: Java said FAIL, Python and Node
     #    exited 1 on a traceback, Go 2 on a panic) — unless a layer judged before the fault is adverse (tampered body)
     cases["internal-error-injected"] = (signed("internal-error"), [], None)
-    ti = signed("internal-error-after-a-finding"); dd = json.load(open(ti)); dd["claim"] = "y"; json.dump(dd, open(ti, "w"))
+    ti = signed("internal-error-after-a-finding"); dd = json.load(open(ti, encoding="utf-8")); dd["claim"] = "y"; json.dump(dd, open(ti, "w", encoding="utf-8", newline="\n"))
     cases["internal-error-after-a-finding"] = (ti, [], None)
     for nm, want in (("internal-error-injected", "NOT_ASSESSED"), ("internal-error-after-a-finding", "FAIL")):
         CASE_ENV[nm] = {"OEVERIFY_INJECT_INTERNAL_ERROR": "1"}; EXPECT[nm] = want
 
 
-def _sigalg_cases(d, cases, mk, idt, store):
+def _sigalg_cases(cases, mk, idt, store):
     """29/09/2026 (0.10.0). Until 0.9.1 any string other than "ed25519" in `sig_alg` was an "unsupported algorithm" SKIP, so a
     one-bit change of the field ("eD25519") on a pack that was signed AND anchored left it PASS with authenticated=false: a
     silent downgrade of the tier (measured on 28/09/2026 by the fuzzer). Every case here has an EXPECTED verdict, and the
     `sig-alg-` prefix makes main() compare the (status, detail) of the producer-signature and authenticity layers too."""
     def anchored_signed(name, alg):
-        p = mk(name); anchor_declared(p, p[:-5] + ".ledger.jsonl"); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; sd = json.load(open(sp))
+        p = mk(name); anchor_declared(p, p[:-5] + ".ledger.jsonl"); sign_declared(p, idt); sp = p[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8"))
         if alg is None:
             sd.pop("sig_alg")
         else:
             sd["sig_alg"] = alg
-        json.dump(sd, open(sp, "w"), ensure_ascii=False); return p
+        json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"), ensure_ascii=False); return p
     # C1: a non-canonical spelling of a supported name — FAIL, with or without the requirement (anchored: a SKIP would read PASS)
     variants = {"case": "eD25519", "upper": "ED25519", "space": "ed2 5519", "hyphen": "ed-25519", "underscore": "ed_25519",
                 "trailing-newline": "ed25519\n", "leading-space": " ed25519", "zero-width-space": "ed25519​"}
@@ -473,7 +474,7 @@ def _sigalg_cases(d, cases, mk, idt, store):
     p = anchored_signed("sigalg-unknown-store", "rsa-pss")
     cases["d1-store-alg-unknown-anchored"] = (p, ["--trust-store", store], None); EXPECT["d1-store-alg-unknown-anchored"] = "FAIL"
     EXPECT["sig-alg-unknown"] = "PASS"   # the 0.7.0 case (rsa-pss, anchored): the verdict is unchanged, the reason is now said
-    un = mk("sigalg-unknown-unanchored"); sign_declared(un, idt); sp = un[:-5] + ".sig.json"; sd = json.load(open(sp)); sd["sig_alg"] = "rsa-pss"; json.dump(sd, open(sp, "w"))
+    un = mk("sigalg-unknown-unanchored"); sign_declared(un, idt); sp = un[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8")); sd["sig_alg"] = "rsa-pss"; json.dump(sd, open(sp, "w", encoding="utf-8", newline="\n"))
     cases["sig-alg-unknown-unanchored"] = (un, [], None); EXPECT["sig-alg-unknown-unanchored"] = "FAIL"
     cases["sig-alg-unknown-unanchored-required-signed"] = (un, ["--require-signed"], None); EXPECT["sig-alg-unknown-unanchored-required-signed"] = "FAIL"
     # positive controls of the flag: a verified signature (canonical name, or the legacy sidecar without the field) satisfies it
@@ -587,15 +588,15 @@ def _closed_schema_cases(d, cases, mk, idt):
             if prev is not None:
                 e["prev_hash"] = prev
             e["self_hash"] = _hce(e); prev = e["self_hash"]
-        with open(lp, "w", encoding="utf-8") as f:
+        with open(lp, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in es))
     p = signed_anchored("closed-ledger-unknown-key"); rechain(p[:-5] + ".ledger.jsonl", lambda es: es[0].__setitem__(KEY, True))
     cases["closed-ledger-unknown-key"] = (p, [], None); EXPECT["closed-ledger-unknown-key"] = "FAIL"; COMPARE_LAYERS["closed-ledger-unknown-key"] = ("ledger-chain", "authenticity")
     p = signed_anchored("closed-ledger-unknown-key-in-data"); rechain(p[:-5] + ".ledger.jsonl", lambda es: es[0]["data"].__setitem__(KEY, True))
     cases["closed-ledger-unknown-key-in-data"] = (p, [], None); EXPECT["closed-ledger-unknown-key-in-data"] = "PASS"; COMPARE_LAYERS["closed-ledger-unknown-key-in-data"] = ("ledger-chain",)
-    p = mk("closed-ledger-anchor-fields-top-level"); H = json.load(open(p))["pack_sha3"]
+    p = mk("closed-ledger-anchor-fields-top-level"); H = json.load(open(p, encoding="utf-8"))["pack_sha3"]
     e0 = {"idx": 0, "ts": "2026-10-11T00:00:00+00:00", "data": {}, "prev_hash": "0" * 64, "anchored_pack_sha3": H, "anchored_utc": "2026-10-11T00:00:00+00:00"}; e0["self_hash"] = _hce(e0)
-    open(p[:-5] + ".ledger.jsonl", "w").write(json.dumps(e0, separators=(",", ":")) + "\n")
+    open(p[:-5] + ".ledger.jsonl", "w", encoding="utf-8", newline="\n").write(json.dumps(e0, separators=(",", ":")) + "\n")
     cases["closed-ledger-anchor-fields-top-level"] = (p, [], None); EXPECT["closed-ledger-anchor-fields-top-level"] = "PASS"; COMPARE_LAYERS["closed-ledger-anchor-fields-top-level"] = ("ledger-chain",)
     # 1b/2b. keys past the 120-code-point cut, one outside the BMP (a UTF-16 order or a UTF-16 cut would differ): the whole
     #     (status, detail) is compared in the four (review 11/10/2026: no case reached the cut, a port without it agreed)
@@ -644,21 +645,22 @@ MEM_WRAP = None   # memory-cap prefix for the HAZARD cases (a verifier that read
 
 def mem_wrap():
     global MEM_WRAP
-    if MEM_WRAP is None and shutil.which("prlimit"):
+    prlimit, systemd_run, true = (which_absolute(x) for x in ("prlimit", "systemd-run", "true"))
+    if MEM_WRAP is None and prlimit and true:
         # prlimit --data first: `systemd-run -p MemoryMax=` does NOT limit on a cgroup-v1 host (measured 25/09/2026 — the
         # hazard rows then ran uncapped while the oracle printed a cap). RLIMIT_DATA counts private mappings (Linux >= 4.7).
-        pre = ["prlimit", "--data=" + os.environ.get("OEVERIFY_DATA_MAX", "1500000000"), "--"]
+        pre = [prlimit, "--data=" + os.environ.get("OEVERIFY_DATA_MAX", "1500000000"), "--"]
         try:
-            ok = subprocess.run(pre + ["true"], capture_output=True, timeout=30).returncode == 0
+            ok = subprocess.run(pre + [true], capture_output=True, timeout=30).returncode == 0
         except Exception:  # noqa: BLE001
             ok = False
         if ok:
             MEM_WRAP = pre
             print("  memory cap on the hazard cases: prlimit --data=" + pre[1].split("=")[1] + " bytes")
     if MEM_WRAP is None:
-        pre = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=" + os.environ.get("OEVERIFY_MEMORY_MAX", "1500M"), "-p", "MemorySwapMax=0"]
+        pre = [systemd_run, "--user", "--scope", "-q", "-p", "MemoryMax=" + os.environ.get("OEVERIFY_MEMORY_MAX", "1500M"), "-p", "MemorySwapMax=0"]
         try:
-            ok = shutil.which("systemd-run") and subprocess.run(pre + ["true"], capture_output=True, timeout=30).returncode == 0
+            ok = systemd_run and true and subprocess.run(pre + [true], capture_output=True, timeout=30).returncode == 0
         except Exception:  # noqa: BLE001
             ok = False
         MEM_WRAP = pre if ok else []
@@ -717,15 +719,16 @@ def main():
 
 
 def _main(tmp):
-    avail = {"python": [sys.executable, "-m", "omega_evidence"], "js": ["node", os.environ.get("OEVERIFY_JS") or os.path.join(HERE, "js", "oeverify.mjs")]}
+    avail = {"python": [sys.executable, "-m", "omega_evidence"], "js": [which_absolute("node"), os.environ.get("OEVERIFY_JS") or os.path.join(HERE, "js", "oeverify.mjs")]}
     global PY_CWD
     if os.environ.get("OEVERIFY_PYTHONPATH"):   # r9: run the Python verifier from another tree (the lax ablation, verifiers/lax_python_ablation.sh)
         PY_CWD = os.environ["OEVERIFY_PYTHONPATH"]   # cwd, so that `-m omega_evidence` resolves THAT tree, not this one
         print(f"  python verifier taken from OEVERIFY_PYTHONPATH={PY_CWD} (ablation)")
     go = os.environ.get("OEVERIFY_GO")
-    if not go and shutil.which("go"):
+    go_tool = which_absolute("go")
+    if not go and go_tool:
         b = os.path.join(tmp, "oeverify.exe" if os.name == "nt" else "oeverify")
-        if subprocess.run(["go", "build", "-o", b, "./cmd/oeverify"], cwd=os.path.join(HERE, "go"), capture_output=True).returncode == 0:
+        if subprocess.run([go_tool, "build", "-o", b, "./cmd/oeverify"], cwd=os.path.join(HERE, "go"), capture_output=True).returncode == 0:
             go = b
     if go:
         avail["go"] = [go]
@@ -733,7 +736,7 @@ def _main(tmp):
         print("  go verifier NOT measured (no OEVERIFY_GO and no Go toolchain)")
     java = os.environ.get("OEVERIFY_JAVA")
     if not java:
-        for bdir in [os.path.join(os.environ.get("JAVA_HOME", ""), "bin"), os.path.dirname(shutil.which("javac") or "/x/javac")]:
+        for bdir in [os.path.join(os.environ.get("JAVA_HOME", ""), "bin"), os.path.dirname(which_absolute("javac") or "/x/javac")]:
             javac = os.path.join(bdir, "javac")
             if os.path.exists(javac):
                 ver = subprocess.run([os.path.join(bdir, "java"), "-version"], capture_output=True, text=True).stderr
@@ -751,7 +754,7 @@ def _main(tmp):
         avail["java"] = java.split()
     else:
         print("  java verifier NOT measured (no OEVERIFY_JAVA and no JDK >= 24)")
-    if not shutil.which("node"):
+    if not avail["js"][0]:
         del avail["js"]
         print("  js verifier NOT measured (no node)")
     print(f"differential oracle over {len(avail)} pack verifiers: {sorted(avail)}")

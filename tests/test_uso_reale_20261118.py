@@ -368,6 +368,7 @@ class TestTimestampUntrustedAndGenTime(LocalTsa):
         self.assertIs(r["verified"], False)
         self.assertIn("not readable", r["reason"])
         r = T.verify(tok, dg, ca_file=self._p("root.pem"), untrusted=self._p("tsa_p.cnf"))
+        self.assertIs(r["verified"], False)
         self.assertIn("no PEM certificate", r["reason"])
 
     def test_ski_path_takes_untrusted_and_at_gen_time(self):

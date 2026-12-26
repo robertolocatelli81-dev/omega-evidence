@@ -7,7 +7,7 @@ it and mean nothing without that host; the JSON output declares it.
 Measures: canonical SHA3 throughput; ledger append in sync mode (fsync per entry) and batch mode — throughput and
 per-append latency p50/p95/p99; ledger verify() throughput and latency over repeated runs; verify_pack() end-to-end
 latency on a signed + anchored pack; tamper detection at scale; peak memory of verify() (tracemalloc: Python
-allocations; ru_maxrss: the process); and the batch-mode scale run: --big entries (default 1 000 000) appended, then
+allocations; ru_maxrss: the process, on Linux its VmHWM, which does not hold the peak of the program that started it); and the batch-mode scale run: --big entries (default 1 000 000) appended, then
 verified, with time and peak memory. --smoke shrinks everything so a CI runner only checks that it runs (no threshold:
 shared runners are not a measurement)."""
 
@@ -78,6 +78,9 @@ def _timed(fn, n, warmup=0):
 
 
 def _rss_mib():
+    if sys.platform.startswith("linux"):   # ru_maxrss of a child starts at the parent's resident size
+        with open("/proc/self/status", encoding="utf-8") as f:
+            return next(int(x.split()[1]) for x in f if x.startswith("VmHWM:")) / 1024.0
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
@@ -204,7 +207,7 @@ def main() -> int:
     ld = R["ledger_load"]
     print(f"ledger load (open) : {ld['entries_s']:>12,.0f} entries/s  per run of {ld['entries']:,}: p50 {ld['latency_per_run']['p50_us']/1e3:,.1f} ms  p99 {ld['latency_per_run']['p99_us']/1e3:,.1f} ms")
     t = R["tamper_detection"]
-    print(f"tamper detection   : {t['entries']:,} entries, one byte changed → detected={t['detected']} in {t['seconds']*1e3:,.0f} ms")
+    print(f"tamper detection   : {t['entries']:,} entries, one byte changed -> detected={t['detected']} in {t['seconds']*1e3:,.0f} ms")
     print(f"Ed25519 sign       : {R['ed25519_sign']['ops_s']:>12,.0f} ops/s   {lat(R['ed25519_sign'])}  [{signing.BACKEND}]")
     print(f"Ed25519 verify     : {R['ed25519_verify']['ops_s']:>12,.0f} ops/s   {lat(R['ed25519_verify'])}")
     e = R["verify_pack_e2e"]
@@ -216,7 +219,7 @@ def main() -> int:
               f"peak alloc verify_text {s['peak_tracemalloc_verify_text_mib']:,.0f} MiB, ru_maxrss {s['ru_maxrss_mib_after_verify']:,.0f} MiB")
     print(f"ru_maxrss at end   : {R['ru_maxrss_mib_end']:,.0f} MiB")
     if a.json:
-        with open(a.json, "w", encoding="utf-8") as fh:
+        with open(a.json, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(out, fh, indent=1)
         print(f"json: {a.json}")
     return 0

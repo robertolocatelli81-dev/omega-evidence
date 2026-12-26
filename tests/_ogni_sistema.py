@@ -115,7 +115,7 @@ def cpu_seconds(p):
             raise OSError("GetProcessTimes failed")
         return (k.value + u.value) / 1e7
     if MACOS:
-        out = subprocess.run(["ps", "-o", "time=", "-p", str(p.pid)], capture_output=True, text=True).stdout.strip()
+        out = subprocess.run(["/bin/ps", "-o", "time=", "-p", str(p.pid)], capture_output=True, text=True).stdout.strip()
         if not out:
             raise OSError("process gone")
         secs = 0.0

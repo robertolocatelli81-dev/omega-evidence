@@ -62,7 +62,9 @@ class TestNistVectors(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mldsa.load_cases()
                 if mldsa.available():
-                    self.assertIn("unusable", mldsa.try_load()["reason"])               # a verdict, never a crash
+                    r = mldsa.try_load()
+                    self.assertIs(r["registered"], False)
+                    self.assertIn("unusable", r["reason"])               # a verdict, never a crash
             with open(p, "w") as f:
                 f.write(first)                                                         # no provenance line
             with unittest.mock.patch.object(mldsa, "KAT_FILE", p):

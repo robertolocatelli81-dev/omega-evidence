@@ -16,4 +16,4 @@ sub("omega_evidence/verifier.py", "_hs_ok = _honest_scope_declares_limit(scope)"
 sub("omega_evidence/canonical.py", "def _reject_reserved(obj: Any, allow_tag: bool = False) -> None:", "def _reject_reserved(obj: Any, allow_tag: bool = False) -> None:\n    return   # ABLATION\ndef _unused_reject(obj, allow_tag=False):")
 PY
 OEVERIFY_PYTHONPATH="$T" python3 "$ROOT/verifiers/differential_oracle.py" | grep -E "^\s+\[DIFF\]|^disagreements" || true
-rm -rf "$T"
+rm -rf "${T:?}"
