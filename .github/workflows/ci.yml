@@ -203,6 +203,8 @@ jobs:
           OE_REQUIRE_AAT_CONFORMANCE=1 OE_AAT_CONFORMANCE="$RUNNER_TEMP/aat-conformance" python tests/test_aat12_20261218.py -v TestAuthorCorpus
 
   test-macos:
+    # the name of the checks stays `test (<os>, <python>, <cryptography>)`: the protection of the main branch requires them by name
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }}, ${{ matrix.cryptography }})
     # five at a time: an account runs five macOS jobs at once (docs.github.com/en/actions/reference/limits). Apart from
     # `test`, so that the limit does not hold back the Linux and Windows jobs
     strategy:
