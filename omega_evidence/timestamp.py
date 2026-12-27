@@ -71,11 +71,29 @@ def _not_run(what: str, e: BaseException) -> CheckNotRun:
     return CheckNotRun(f"{what}: {type(e).__name__}: {why}")
 
 
+def _openssl_tmpdir() -> str:
+    """private_tmpdir for a check with openssl: a folder that cannot be made is CheckNotRun, with the system's reason"""
+    try:
+        return private_tmpdir("oe-")   # gettempdir() probes each candidate by writing a file there
+    except OSError as e:
+        raise _not_run("cannot write a temporary file for openssl", OSError("no usable temporary directory") if isinstance(e, FileNotFoundError) else e) from e
+
+
+@contextlib.contextmanager
+def openssl_folder():
+    """private_folder for a check with openssl: CheckNotRun when the folder cannot be made"""
+    d = _openssl_tmpdir()
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 @contextlib.contextmanager
 def private_folder():
     """0.18.0: a temporary folder of its owner alone, removed at the end. Before Python 3.13 the one of tempfile takes, on Windows, the
     access list of the folder above"""
-    d = private_tmpdir("oe-")
+    d = private_tmpdir("oe-")   # classe-ok: C167 not for openssl alone: its caller says what an OSError is (chip_registry: update not read)
     try:
         yield d
     finally:
@@ -178,7 +196,7 @@ def gen_time_of(tsr_b64: str, timeout: int = 15) -> Optional[int]:
     exe = _openssl_exe()
     if not exe or not isinstance(tsr_b64, str) or not tsr_b64:
         return None
-    d = private_tmpdir("oe-")
+    d = _openssl_tmpdir()   # CheckNotRun, as verify: a raw OSError was "token not read" in verify and a traceback in a record
     try:
         p = os.path.join(d, "t.tsr")
         raw = base64.b64decode(tsr_b64)
@@ -248,7 +266,7 @@ def stamp(digest_hex: str, tsa_url: str, timeout: int = 20) -> Dict:
     exe = _openssl_exe()
     if not exe:
         return {"anchored": False, "note": "openssl absent (RFC 3161 optional)"}
-    d = private_tmpdir("oe-")
+    d = _openssl_tmpdir()
     try:
         tsq = os.path.join(d, "q.tsq")
         r = subprocess.run(  # nosec B603
@@ -303,7 +321,7 @@ def extract_validation_material(tsr_b64: str, fetch_crl: bool = False, timeout: 
     exe = _openssl_exe()
     if not exe:
         return {"available": False, "note": "openssl absent"}
-    d = private_tmpdir("oe-")
+    d = _openssl_tmpdir()
     try:
         tsr = os.path.join(d, "t.tsr")
         with open(tsr, "wb") as fw:
@@ -615,10 +633,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
         if b"-----BEGIN CERTIFICATE-----" not in untrusted_pem:
             return {"verified": False, "note": f"untrusted holds no PEM certificate: {untrusted}",
                     "reason": "untrusted file holds no PEM certificate"}
-    try:
-        d = private_tmpdir("oe-")   # gettempdir() probes each candidate by writing a file there
-    except OSError as e:
-        raise _not_run("cannot write a temporary file for openssl", OSError("no usable temporary directory") if isinstance(e, FileNotFoundError) else e) from e
+    d = _openssl_tmpdir()
     try:
         tsr = os.path.join(d, "t.tsr")
         raw = base64.b64decode(tsr_b64)   # a token that is not base64 is the input's fault: verified False, as before

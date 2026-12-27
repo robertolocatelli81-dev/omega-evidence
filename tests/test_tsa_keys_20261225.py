@@ -316,6 +316,10 @@ class TsaKeys(Base):
                 self.got = []
                 T._signer_chain(K.EXE, p.j("in.der"), pems + pems, p.j("root.crt"), None, self.td, 15)
             self.assertEqual(self.got, [[KI._first_pem_der(c.encode()) for c in pems[:want]]], work)
+        with mock.patch.object(KI, "nearby", side_effect=lambda exe, ca, pool, *a: self.got.append(pool) or ca):
+            self.got = []   # the certificates of the caller's untrusted file come after the token's
+            T._signer_chain(K.EXE, p.j("in.der"), pems[:1], p.j("root.crt"), p.j("ca.crt"), self.td, 15)
+        self.assertEqual(self.got, [[KI._first_pem_der(c.encode()) for c in pems[:2]]])
 
     def test_the_chain_whose_crls_are_asked(self):
         """a certificate of the token takes no part in the signer's chain through a key not admitted: the intermediate has a second

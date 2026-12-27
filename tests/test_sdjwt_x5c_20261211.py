@@ -188,6 +188,16 @@ class X5c(unittest.TestCase):
         r = sdjwt.verify(E.token(self.keys["leaf"], {"alg": "ES256", "typ": "dc+sd-jwt"}), now=NOW, x5c_trust_anchors=self.anchors("root"))
         self.assertEqual((r["verified"], "no x5c" in r["error"]), (False, True))
 
+    def test_a_folder_not_made_is_a_check_not_run(self):
+        """0.18.0: the folder for openssl cannot be made (Windows: whoami not started): not checked here, as openssl not started"""
+        import errno
+        from omega_evidence import timestamp
+        with unittest.mock.patch.object(timestamp, "private_tmpdir", side_effect=PermissionError(errno.EACCES, "x")):
+            r = self.check()
+        self.assertEqual((r["verified"], r["error"]), (None, "the x5c chain was not checked here: cannot write a temporary file "
+                                                       "for openssl: PermissionError: " + os.strerror(errno.EACCES)))
+        self.assertIs(self.check()["verified"], True)   # control
+
     def test_the_caller_picks_one_mechanism(self):
         tok = E.token(self.keys["leaf"], {"alg": "ES256", "typ": "dc+sd-jwt", "x5c": ["not read"]})
         pub = E.jwk(self.keys["leaf"].public_key())

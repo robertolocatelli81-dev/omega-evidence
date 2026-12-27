@@ -58,7 +58,7 @@ from typing import Any, Dict, List, Optional
 from .._tsa_keyid import LOOSE, admitted, anchors_above, day_of, key_problem, left_out, nearby
 from ..ledger import loads_bounded
 from ..signing import Identity, verify_signature
-from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl, private_folder
+from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl, openssl_folder
 
 JWS_TYP = "dc+sd-jwt"
 SD_ALG = "sha-256"
@@ -409,7 +409,7 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
     exe = _openssl_exe()
     if exe is None:
         raise _not_run("cannot run openssl here", OSError("openssl is not on PATH"))
-    with private_folder() as d:
+    with openssl_folder() as d:
         def write(path, data):
             with open(path, "wb") as f:
                 f.write(data)

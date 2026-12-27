@@ -215,6 +215,41 @@ class TestCheckNotRun(unittest.TestCase):
                 timestamp.verify(base64.b64encode(b"x").decode(), "0" * 64, ca_file=self.j("ca.crt"))
             self.assertEqual(str(c.exception), "cannot write a temporary file for openssl: " + want)
 
+    def test_a_folder_not_made_is_a_check_not_run_everywhere(self):
+        """0.18.0: gen_time_of, a record after its token is verified, and an SD-JWT with x5c ask for a folder of their own"""
+        sys.path.insert(0, ROOT)
+        from unittest import mock
+        from omega_evidence import preservation, timestamp
+        why = "cannot write a temporary file for openssl: PermissionError: " + os.strerror(errno.EACCES)
+        real, n = timestamp.private_tmpdir, [0]
+
+        def second(*a):   # the folder of verify is made, the next one is not
+            n[0] += 1
+            if n[0] % 2:
+                return real(*a)
+            raise PermissionError(errno.EACCES, "x")
+        with open(self.j("rec.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+        with mock.patch.object(timestamp, "private_tmpdir", side_effect=second):
+            with self.assertRaises(timestamp.CheckNotRun) as c:
+                preservation.verify_evidence_record(rec, tsa_ca_file=self.j("ca.crt"))
+            self.assertEqual(str(c.exception), why)
+        with mock.patch.object(timestamp, "private_tmpdir", side_effect=PermissionError(errno.EACCES, "x")):
+            with self.assertRaises(timestamp.CheckNotRun) as c:
+                timestamp.gen_time_of(self.tsr)
+            self.assertEqual(str(c.exception), why)
+            with self.assertRaises(timestamp.CheckNotRun) as c, timestamp.openssl_folder():
+                pass
+            self.assertEqual(str(c.exception), why)
+            for asked in (lambda: timestamp.stamp("0" * 64, "https://tsa.example/"),
+                          lambda: timestamp.extract_validation_material(self.tsr)):
+                with self.assertRaises(timestamp.CheckNotRun) as c:
+                    asked()
+                self.assertEqual(str(c.exception), why)
+            with self.assertRaises(PermissionError) as c, timestamp.private_folder():   # not for openssl: the system's error
+                pass
+            self.assertNotIsInstance(c.exception, timestamp.CheckNotRun)
+
     def test_no_temporary_directory(self):   # 0.11.3: a bare FileNotFoundError
         self.assertNotRun(self.child("notmp"), "cannot write a temporary file for openssl: OSError: no usable "
                                                "temporary directory")
