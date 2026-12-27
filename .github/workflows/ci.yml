@@ -36,26 +36,18 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      # five jobs of this matrix at a time, of any system: an account runs five macOS jobs at once
-      # (docs.github.com/en/actions/reference/limits), and other runs of the account share them
-      max-parallel: 5
       matrix:
-        os: [ubuntu, macos-latest, windows-latest]
+        os: [ubuntu, windows-latest]   # macOS is the job test-macos below: the same steps
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # 3.14: the release build runs "3.x"
         cryptography: ["yes", "no"]
-        include:   # the other processors, and the macOS before the latest: the oldest Python published for each and the newest
+        include:   # the other processors: the oldest Python published for each and the newest
           - {os: ubuntu-24.04-arm, python-version: "3.9", cryptography: "yes"}
           - {os: ubuntu-24.04-arm, python-version: "3.14", cryptography: "yes"}
           - {os: ubuntu-24.04-arm, python-version: "3.14", cryptography: "no"}
-          - {os: macos-15, python-version: "3.9", cryptography: "yes"}
-          - {os: macos-15, python-version: "3.14", cryptography: "no"}
-          - {os: macos-15-intel, python-version: "3.10", cryptography: "yes"}
-          - {os: macos-26-intel, python-version: "3.14", cryptography: "yes"}
-          - {os: macos-26-intel, python-version: "3.9", cryptography: "no"}
           - {os: windows-11-arm, python-version: "3.11", cryptography: "yes"}
           - {os: windows-11-arm, python-version: "3.14", cryptography: "yes"}
           - {os: windows-11-arm, python-version: "3.14", cryptography: "no"}
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: "Set up Python ${{ matrix.python-version }}"
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -210,6 +202,25 @@ jobs:
           git -C "$RUNNER_TEMP/aat-conformance" checkout -q FETCH_HEAD
           OE_REQUIRE_AAT_CONFORMANCE=1 OE_AAT_CONFORMANCE="$RUNNER_TEMP/aat-conformance" python tests/test_aat12_20261218.py -v TestAuthorCorpus
 
+  test-macos:
+    # five at a time: an account runs five macOS jobs at once (docs.github.com/en/actions/reference/limits). Apart from
+    # `test`, so that the limit does not hold back the Linux and Windows jobs
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        os: [macos-latest]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # 3.14: the release build runs "3.x"
+        cryptography: ["yes", "no"]
+        include:   # the other processor and the macOS before the latest: the oldest Python published for each and the newest
+          - {os: macos-15, python-version: "3.9", cryptography: "yes"}
+          - {os: macos-15, python-version: "3.14", cryptography: "no"}
+          - {os: macos-15-intel, python-version: "3.10", cryptography: "yes"}
+          - {os: macos-26-intel, python-version: "3.14", cryptography: "yes"}
+          - {os: macos-26-intel, python-version: "3.9", cryptography: "no"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps: *test-steps
   fuzz-smoke:
     # Short, deterministic (fixed seed): the same 3 000 mutations on every push, plus the six positive controls
     # (a verifier with one check disabled must make the fuzzer report violations). The weekly job explores further.
