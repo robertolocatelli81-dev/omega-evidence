@@ -2049,7 +2049,7 @@ human approval. Install:
 pip install omega-evidence
 ```
 
-CI (`ci.yml`) runs the test suite on every push and pull request across Python 3.9 / 3.11 / 3.13 / 3.14, with and without
+CI (`ci.yml`) runs the test suite on every push and pull request on Linux, macOS and Windows, Python 3.9 to 3.14, with and without
 `cryptography`, and the differential oracle with Go 1.27, JDK 27 and Node 24.
 
 ## Contact and citation
