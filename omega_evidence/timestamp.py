@@ -379,16 +379,16 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
     def write(path: str, data: bytes) -> None:
         with open(path, "wb") as f:
             f.write(data)
-    pool: List[bytes] = []
     extra_pem = b""
     if untrusted is not None:
         with open(untrusted, "rb") as f:
             extra_pem = f.read()
     day = _tsa_keyid.day_of(None)   # as `verify`: only certificates whose key is admitted (0.18.0)
-    for block in certs_pem + _split_pem_certs(extra_pem.decode("ascii", "replace")):
-        der = _tsa_keyid._first_pem_der(block.encode("ascii", "replace"))
-        if der is not None and der not in pool and _tsa_keyid.key_problem(der, day) is None:
-            pool.append(der)
+    ders = [_tsa_keyid._first_pem_der(b.encode("ascii", "replace")) for b in certs_pem + _split_pem_certs(extra_pem.decode("ascii", "replace"))]
+    # one call for all of them: the core's bound on the work (RSA_WORK) is one, and what is over it is left out
+    kept, _ = _nucleo_openssl.admitted_certificates(b"".join(_tsa_keyid._pem(c) for c in dict.fromkeys(ders) if c), at=day)
+    pool = [c for c in (_tsa_keyid._first_pem_der(b.encode("ascii")) for b in _split_pem_certs(kept.decode("ascii"))) if c]
+
     ca_file = _tsa_keyid.nearby(exe, ca_file, pool, b"", os.path.join(d, "chain_near.pem"), timeout, _run_openssl, write)
     admitted_ca, _ = _tsa_keyid.admitted(exe, ca_file, day, os.path.join(d, "chain_ca.pem"), timeout, _run_openssl, write)
     if admitted_ca is None:

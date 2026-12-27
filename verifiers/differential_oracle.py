@@ -319,7 +319,7 @@ def build_cases(d):
     _closed_schema_cases(d, cases, mk, idt)
     # 25/09 (4-mind round 2, A1): small-order Ed25519 keys — with the identity key R=identity, S=0 verifies on every message under OpenSSL (with any small-order key a signature on any message can be built by choosing R, measured 26/09/2026);
     # every port must refuse them, with and without the key pinned in a trust store
-    for nm, keyhex in (("weak-key-identity", "01" + "00" * 31), ("weak-key-order8", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
+    for nm, keyhex in (("weak-key-identity", "01" + "00" * 31), ("weak-key-order8", "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),  # gitleaks:allow (a public point of order 8)
                        ("weak-key-noncanonical", "ed" + "ff" * 30 + "7f")):
         w = mk(nm); sign_declared(w, idt); sp = w[:-5] + ".sig.json"; sd = json.load(open(sp, encoding="utf-8"))
         sd["public_key_b64"] = base64.b64encode(bytes.fromhex(keyhex)).decode()

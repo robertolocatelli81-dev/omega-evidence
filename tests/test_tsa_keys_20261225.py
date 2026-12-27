@@ -306,6 +306,17 @@ class TsaKeys(Base):
                     r = PR.verify_evidence_record(rec, [pack], tsa_ca_file=ca)
                 self.assertIs(r["valid"], want, r)
 
+    def test_one_bound_on_the_work_for_all_the_certificates(self):
+        """the keys of the certificates beside the signer's are judged under one bound: each had its own, so their number set the time"""
+        p = Path(self.td, root=R2048, sub=R2048, tsa=R2048)
+        pems = [read(p.j(n + ".crt")).decode() for n in ("tsa", "ca", "root")]
+        for work, want in ((8, 1), (16, 2), (24, 3), (8192, 3)):    # 8 for a key of 2048 bits
+            with mock.patch.object(T._nucleo_openssl, "RSA_WORK", work), \
+                    mock.patch.object(KI, "nearby", side_effect=lambda exe, ca, pool, *a: self.got.append(pool) or ca):
+                self.got = []
+                T._signer_chain(K.EXE, p.j("in.der"), pems + pems, p.j("root.crt"), None, self.td, 15)
+            self.assertEqual(self.got, [[KI._first_pem_der(c.encode()) for c in pems[:want]]], work)
+
     def test_the_chain_whose_crls_are_asked(self):
         """a certificate of the token takes no part in the signer's chain through a key not admitted: the intermediate has a second
         certificate, by a CA of RSA 1024 bits that the root has issued. With a P-256 key there, the chain has them all"""
