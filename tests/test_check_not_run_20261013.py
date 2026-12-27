@@ -27,6 +27,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 EXE = shutil.which("openssl")
+# 0.18.0: on Windows the access list of the temporary folder needs whoami, the first process that is refused there
+NO_PROCESS = ("cannot run openssl here: ", "cannot write a temporary file for openssl: ")
 CNF = """[ tsa ]
 default_tsa = t1
 [ t1 ]
@@ -197,10 +199,21 @@ class TestCheckNotRun(unittest.TestCase):
     def test_fork_refused(self):   # 0.11.3: verified False, record valid false
         out = self.child("nproc")
         if WIN:   # CreateProcess refused by the Job Object: the reason is the system's
-            self.assertNotRun(out, "cannot run openssl here: ")
+            self.assertNotRun(out, NO_PROCESS)
+            self.assertNotIn("no usable temporary directory", str(out))
             return
         self.assertNotRun(out, "cannot run openssl here: BlockingIOError")
         self.assertEqual(out["verify"]["msg"], "cannot run openssl here: BlockingIOError: " + os.strerror(errno.EAGAIN))
+
+    def test_the_reason_of_a_folder_not_made_is_the_system_s(self):   # 0.18.0: any OSError was "no usable temporary directory"
+        sys.path.insert(0, ROOT)
+        from unittest import mock
+        from omega_evidence import timestamp
+        for e, want in ((PermissionError(errno.EACCES, "x"), "PermissionError: " + os.strerror(errno.EACCES)),
+                        (FileNotFoundError(errno.ENOENT, "x"), "OSError: no usable temporary directory")):
+            with mock.patch.object(timestamp, "private_tmpdir", side_effect=e), self.assertRaises(timestamp.CheckNotRun) as c:
+                timestamp.verify(base64.b64encode(b"x").decode(), "0" * 64, ca_file=self.j("ca.crt"))
+            self.assertEqual(str(c.exception), "cannot write a temporary file for openssl: " + want)
 
     def test_no_temporary_directory(self):   # 0.11.3: a bare FileNotFoundError
         self.assertNotRun(self.child("notmp"), "cannot write a temporary file for openssl: OSError: no usable "
@@ -237,7 +250,8 @@ class TestCheckNotRun(unittest.TestCase):
 
     def assert_fork_refused_line(self, p):
         if WIN:
-            self.assertTrue(p.stderr.startswith(b"receipt not written: cannot run openssl here: "), p.stderr)
+            self.assertTrue(p.stderr.startswith(tuple(b"receipt not written: " + m.encode() for m in NO_PROCESS)), p.stderr)
+            self.assertNotIn(b"no usable temporary directory", p.stderr)
             self.assertEqual(p.stderr.count(b"\n"), 1, p.stderr)
             return
         self.assertEqual(p.stderr, ("receipt not written: cannot run openssl here: BlockingIOError: %s\n"

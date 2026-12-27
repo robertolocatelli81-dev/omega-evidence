@@ -618,7 +618,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     try:
         d = private_tmpdir("oe-")   # gettempdir() probes each candidate by writing a file there
     except OSError as e:
-        raise _not_run("cannot write a temporary file for openssl", OSError("no usable temporary directory")) from e
+        raise _not_run("cannot write a temporary file for openssl", OSError("no usable temporary directory") if isinstance(e, FileNotFoundError) else e) from e
     try:
         tsr = os.path.join(d, "t.tsr")
         raw = base64.b64decode(tsr_b64)   # a token that is not base64 is the input's fault: verified False, as before
