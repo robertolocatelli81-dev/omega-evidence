@@ -18,10 +18,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.18.0
+pip install omega-evidence==0.19.0
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.18.0
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.19.0
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -38,6 +38,7 @@ the index links carry `#sha256=` fragments, so pip verifies every download.
 | `signing` | Ed25519 producer identity and signatures (bound to the payload) |
 | `trust` | TOFU trust registry with explicit rotation and revocation |
 | `timestamp` | RFC 3161 trusted timestamping; a token whose signer is named by subjectKeyIdentifier is verified too, and so is a token that does not carry its TSA certificate when the caller gives it (`untrusted=`), now, at an instant or at the token's own genTime (0.12.0). A refused token says why. It never calls a token qualified (see Standards) |
+| `evidence_record` | Evidence records of **RFC 4998** in DER on any file, the format other archives write and read: verify, create, renew the time-stamp or the hash tree (0.19.0) |
 | `attestation` | PII-free attestation primitive — salted per-record digests, **no linkability** |
 | `verifier` | One offline verifier with **graduated authenticity** |
 | `interop.dsse` | A pack as a DSSE envelope over an in-toto Statement v1 (Ed25519), and the check of DSSE envelopes made by others: Ed25519 or ECDSA P-256 / SHA-256, with a public key or an X.509 certificate the caller gives (0.12.0) |
@@ -477,12 +478,12 @@ instant or asks for the token's genTime, and the result says which); DSSE v1.0.2
 tokens; since 0.16.0, with the caller's trusted root, the Sigstore Client Spec §4.2–4.4: RFC 5280 path at the verified
 time, SCTs and Merkle proofs of RFC 6962 / RFC 9162, C2SP signed-note and tlog-checkpoint, Rekor v1 and v2 entries); RFC 4998 / eIDAS LTA renewal *semantics*
 (`preservation`: long-term evidence records renewed across hash and timestamp aging, verifiable
-offline, tested — not the RFC 4998 ASN.1 wire format; since 0.17.0 `preservation.renewal_calendar(record,
+offline, tested — in a JSON form of its own; the ASN.1 form of RFC 4998 is `evidence_record`, since 0.19.0; since 0.17.0 `preservation.renewal_calendar(record,
 year)` says by which year the last time-stamp must be renewed — it reads the signature algorithms of the token and of
 the certificates the token carries (not those of the trust anchor, and without verifying the token: the answer carries
 `token_verified: false` in every branch, and a token that only names a post-quantum algorithm reads as acceptable — use
 it on a record `verify_evidence_record` has accepted) and dates them with
-the registry of omega-nucleo-comune 0.10.0, copied unmodified into `omega_evidence/_nucleo` by
+the registry of omega-nucleo-comune 0.11.0, copied unmodified into `omega_evidence/_nucleo` by
 `nucleo_sync.py` (NIST IR 8547, final, October 2026, Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030,
 disallowed after 2035; ML-DSA and SLH-DSA have no end year) — a schedule, not a forecast; an algorithm the registry has
 no name for, and a time that is only asserted, are `due`); Ed25519 with an optional post-quantum
@@ -553,6 +554,61 @@ public key was read). Rotating the classical key (`rotate`) keeps the pinned PQ 
 `drop_pq=True`. Without `cryptography` ≥ 48 (ML-DSA on the OpenSSL 3.5 wheels since 48.0.0; the backend is
 registered only after the NIST ACVP known-answer gate, which includes two empty-context signatures through the
 very function registered) the layer is reported present-but-unverifiable (never a pass).
+
+## Evidence records of RFC 4998 on files (0.19.0)
+
+An evidence record proves that a file, or a group of files, existed at a time, and keeps proving it after the certificate of
+the time-stamping authority expires or a hash ages, because it can be renewed (RFC 4998, August 2007, Proposed Standard, with
+its errata; not updated or obsoleted on 2026-12-29).
+
+```bash
+omega-evidence-record create report.ers report.pdf --tsa https://tsa.example/      # a new record (sha256; --hash NAME)
+omega-evidence-record verify report.ers report.pdf --ca-file tsa-roots.pem         # offline
+omega-evidence-record renew report.ers report-2.ers --tsa https://tsa.example/     # before the TSA certificate expires
+omega-evidence-record renew report-2.ers report-3.ers report.pdf --hash sha512 --tsa https://tsa.example/  # before the hash ages
+```
+
+`verify` prints a JSON receipt. Its `outcome`:
+
+| outcome | verdict | exit | meaning |
+|---|---|---|---|
+| `verified` | PASS | 0 | every file is in the record, and every time-stamp holds up to a root you gave |
+| `violated` | FAIL | 1 | something is proven wrong; `violations` says what and where. A missing proof beside it does not hide it |
+| `not_established` | NOT_ASSESSED | 77 | nothing is proven wrong and something is not proven; `missing` says what. A file that cannot be read, or openssl missing, is this too |
+
+74: the receipt was not written; 2: usage. Without `--ca-file` the best answer is `not_established`: a certificate taken
+from the record is never trust. `--untrusted` gives certificates to build a path with, never trust.
+
+- **The rule** is "Evidence records" in the README of omega-nucleo-comune, of which `omega_evidence/_nucleo` is a copy: the
+  closed structure, the order of the hash tree, the hashes admitted and until when, the time each time-stamp is judged at,
+  the bounds (16 MiB, 64 time-stamps, 64 lists of a tree) and every reason word.
+- **Verify a new record.** `create` and `renew` check the hashes and the signature of what they write, not the authority's
+  path to a root: that is what `verify --ca-file` is for. They write a new file, never over one that is there, and write
+  nothing when the record is, or would be, `violated` (exit 1) or cannot be read or stamped (exit 77).
+- **One file of a group** verifies alone; `other_hashes` says how many hashes of the group no given file has. The record does
+  not say who made the files, nor that a group is complete.
+- **Not covered:** revocation of the TSA certificates; the encryption of archived data (RFC 4998 section 6: an `encryptionInfo` is
+  named in `remarks`, and the files checked are the ones given, as they are); a record inside a CMS signature (appendix A);
+  the XML form of RFC 6283; the PDF and ASiC containers. OpenSSL 3.0 or later is needed: before, `not_established`.
+
+## Release notes
+
+### 0.19.0 — evidence records of RFC 4998 (29 December 2026)
+
+- **New: `omega-evidence-record`** and `omega_evidence/evidence_record.py`, the section above. `preservation.py`, whose
+  records are a JSON form of this toolkit, is unchanged.
+- **Measured on 2026-12-29 on the 28 records (`.er`, `.ers`) in the tests of EU DSS**, the signature library of the European
+  Commission (LGPL-2.1; commit 83af6c8, downloaded by commit and SHA-256, not kept here). 0.18.0 read none of them. 0.19.0
+  reads 27; the other, `BIN-1_ER_malformed`, is not an EvidenceRecord. With the certificates each record carries taken as
+  roots, which only a test may do, and one minute after its last time-stamp: 15 verified, 7 not established, 6 violated.
+  Bouncy Castle 1.87 reads 26, and gives the same answer on the hash of the data in 27 of the 28; on `ER-2Chains3ATS` it
+  finds the root wrong, where step 3 of RFC 4998 section 4.3 gives the hash that the time-stamp holds. The CI of
+  omega-nucleo-comune repeats our side on every push.
+- **Records made here, read by another tool.** Five records of `create` and `renew` (a group of three files, then a time-stamp
+  renewal, a hash-tree renewal with SHA-512 and one more time-stamp; one file with SHA-384), with a test authority: Bouncy
+  Castle 1.87 finds each file in each of them and accepts the signature of the last time-stamp.
+- `timestamp.stamp(…, hash_name=)`: the digest may be one of another hash than SHA-256, the default.
+- **The common core** is omega-nucleo-comune 0.11.0 (commit 9a77fd5); the CI checks it against the signed tag.
 
 ### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
 
@@ -2028,6 +2084,7 @@ python3 tests/test_uso_reale_20261118.py           # DSSE in ECDSA P-256, RFC 31
 python3 tests/test_nemesis_20261118.py             # the same, review of 18/11/2026: unpadded base64, key hint, caller key, valid_for, media types
 python3 tests/test_secrets_20261127.py             # a secret given (key, URL password, token) is in no output, in 10 encodings or in part
 python3 tests/test_ogni_sistema_20261127.py         # what the suite found on macOS and Windows: IPv4 literals, the key file's ACL
+python3 tests/test_evidence_record_20261229.py      # evidence records of RFC 4998 on files, with a local TSA (needs OpenSSL 3)
 python3 tests/test_sigstore_root_20261211.py        # sigstore bundles against a trusted root: conformance vectors, an instance made here
 OMEGA_EVIDENCE_REAL_GITHUB=1 python3 tests/test_real_github_20261118.py   # the same on 25 real bundles from GitHub (network, gh)
 python3 tests/fuzz_toolkit.py --iterations 3000     # seeded mutation fuzz of the verifier and the ledger (exit 1 on a violation)

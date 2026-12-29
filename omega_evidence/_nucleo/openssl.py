@@ -96,12 +96,18 @@ DER_ITEMS = 65536   # of one level: a token of up to 128 KiB never has more
 OID_OCTETS = 128    # one arc of n octets takes a time growing with n^2 (2.8 s at 128 KiB)
 
 
+class _Bound(ValueError):
+    """Over a bound of rule 8: said apart from bytes that are not DER (0.11.0)"""
+
+
 def _der_items(buf: bytes) -> List[Tuple[int, bytes]]:
     """Every TLV of `buf`: [(tag, value)]. DER only: low tag numbers, definite length in its shortest form, the elements
     fill `buf` exactly, DER_ITEMS at most; ValueError otherwise."""
     out, i, n = [], 0, len(buf)
     while i < n:
-        if i + 2 > n or buf[i] & 0x1F == 0x1F or len(out) == DER_ITEMS:
+        if len(out) == DER_ITEMS:
+            raise _Bound("too many elements")
+        if i + 2 > n or buf[i] & 0x1F == 0x1F:
             raise ValueError("not DER")
         tag, ln, i = buf[i], buf[i + 1], i + 2
         if ln & 0x80:
@@ -119,7 +125,9 @@ def _der_items(buf: bytes) -> List[Tuple[int, bytes]]:
 
 
 def _oid(v: bytes) -> str:
-    if not v or v[-1] & 0x80 or len(v) > OID_OCTETS:
+    if len(v) > OID_OCTETS:
+        raise _Bound("OID too long")
+    if not v or v[-1] & 0x80:
         raise ValueError("not an OID")
     arcs, x = [], 0
     for b in v:
@@ -204,9 +212,8 @@ def _inside(item: Tuple[int, bytes], tag: int) -> List[Tuple[int, bytes]]:
     return _der_items(item[1])
 
 
-def token_time(reply: bytes) -> TokenTime:
-    """Rule 7: genTime and accuracy of the token in `reply`, a TimeStampResp, and the interval genTime - accuracy to
-    genTime + accuracy; TokenTimeRefused otherwise. A claim of the token until openssl has verified it."""
+def _tst_fields(reply: bytes) -> List[Tuple[int, bytes]]:
+    """The fields of the TSTInfo of the token in `reply`, a TimeStampResp; TokenTimeRefused otherwise"""
     try:
         top, = _der_items(bytes(memoryview(reply)))
         status, *token = _inside(top, 0x30)
@@ -227,6 +234,27 @@ def token_time(reply: bytes) -> TokenTime:
         raise TokenTimeRefused("not_read") from None
     if not token:
         raise TokenTimeRefused("no_token")
+    return fields
+
+
+def token_imprint(reply: bytes) -> Tuple[str, bytes]:
+    """0.11.0: the messageImprint of the token in `reply`, a TimeStampResp: (the identifier of its hash algorithm,
+    hashedMessage); TokenTimeRefused (`no_token`, `not_read`) otherwise. A claim until openssl has verified the token."""
+    fields = _tst_fields(reply)
+    try:
+        alg, message = _inside(fields[2], 0x30)
+        oid, *params = _inside(alg, 0x30)
+        if oid[0] != 0x06 or message[0] != 0x04 or params not in ([], [(0x05, b"")]):
+            raise ValueError("not a MessageImprint")
+        return _oid(oid[1]), message[1]
+    except (ValueError, IndexError):
+        raise TokenTimeRefused("not_read") from None
+
+
+def token_time(reply: bytes) -> TokenTime:
+    """Rule 7: genTime and accuracy of the token in `reply`, a TimeStampResp, and the interval genTime - accuracy to
+    genTime + accuracy; TokenTimeRefused otherwise. A claim of the token until openssl has verified it."""
+    fields = _tst_fields(reply)
     try:
         *when, part = _GEN_TIME.fullmatch(fields[4][1]).groups(b"")
         whole = datetime.datetime(*map(int, when)) - datetime.datetime(1970, 1, 1)

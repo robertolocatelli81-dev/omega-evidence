@@ -254,8 +254,8 @@ def _reply_facts(exe: str, tsr_path: str, timeout: int, run=subprocess.run):
 TSA_REPLY_MAX_BYTES = 1024 * 1024   # an RFC 3161 reply with its certificates is a few kB
 
 
-def stamp(digest_hex: str, tsa_url: str, timeout: int = 20) -> Dict:
-    """Request an RFC 3161 token for digest_hex from a TSA. Returns
+def stamp(digest_hex: str, tsa_url: str, timeout: int = 20, hash_name: str = "sha256") -> Dict:
+    """Request an RFC 3161 token for digest_hex, a digest of `hash_name` (hashlib's name; 0.19.0), from a TSA. Returns
     {anchored, tsa, tsr_b64} or {anchored: False, note}. `tsa` is the URL without its query and fragment; a URL with
     userinfo (`user:password@`) is refused before openssl runs, and neither it nor the text of a network error is
     repeated in `note` (0.14.1)."""
@@ -270,7 +270,7 @@ def stamp(digest_hex: str, tsa_url: str, timeout: int = 20) -> Dict:
     try:
         tsq = os.path.join(d, "q.tsq")
         r = subprocess.run(  # nosec B603
-            [exe, "ts", "-query", "-digest", digest_hex, "-sha256", "-cert", "-out", tsq],
+            [exe, "ts", "-query", "-digest", digest_hex, "-" + hash_name.replace("_", "-"), "-cert", "-out", tsq],
             capture_output=True, timeout=timeout)
         if r.returncode != 0 or not os.path.exists(tsq):
             return {"anchored": False, "note": "openssl ts-query failed"}
