@@ -295,7 +295,7 @@ def anchors_above(cert: str, ca_file: str, options: Sequence[str], folder: str,
     shortest, through the certificates `options` may give (`-untrusted`, with `-attime`); None when there is none to try.
     `run` takes the arguments of openssl, as run_openssl with the caller's environment and time. `folder` is private."""
     try:
-        with open(ca_file, "rb") as f:
+        with open(ca_file, "rb") as f:   # classe-ok: C182 the caller's own anchors, which openssl has loaded already
             certs = _certificates(f.read())
     except OSError:
         return None   # openssl read it already, and said so

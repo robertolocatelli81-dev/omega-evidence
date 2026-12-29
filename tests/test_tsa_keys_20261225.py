@@ -211,7 +211,7 @@ class TsaKeys(Base):
             for ca, want in ((root + others, True), (others + root, True), (others + others, False), (others + read(noise.j("root.crt")), False)):
                 seen.clear()
                 self.check(p, ca, want)
-                self.assertEqual(max(seen), KI.FEW if ca == others + others else 1)
+                self.assertEqual(max(seen), KI.FEW if ca == others + others else 1 if want else 2)   # 2: the token's own, asked of the core
             self.check(p, others + root + b"-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n", False)
             u = self.file("u.pem", KI._pem(certificates(p.lab.tsr())[-1]) + b"-----BEGIN X509 CRL-----\nMAA=\n-----END X509 CRL-----\n")
             seen.clear()

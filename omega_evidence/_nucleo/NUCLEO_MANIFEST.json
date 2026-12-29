@@ -13,12 +13,12 @@
     "jsonio.py": "b9162ddd9a719d77ec6092ad4629cc9eff8b5ebd777c8a50cccedf3504ee3a9a",
     "longterm.py": "e235e8e914b5d943a12091db75bb40f988435e7db68ff7d0d7aedb56392953fe",
     "mldsa.py": "89d5e442e4fc1b2f90ba550ba0d566dd1f0a4c946401757dab4bb48026f6bf97",
-    "openssl.py": "25422e82408a08d004bb16ec7e9bcc5c7c1357b89c1b82de2685b7b0250f633a",
+    "openssl.py": "f183cddd4046f56088309c1231fae26c92a676c596b1048a806f83affdb648fe",
     "programs.py": "485153a7d908345f55693e87e90ad5baab35d467f02370d86e16422a51806fa3",
     "registry.py": "fc40e977e5e819fc520bf6a40c5b9334524bf6f3ae58aea644b950d1ee9017a0",
-    "rfc3161.py": "7f9c025661855c808399202265d51a08dae0d4154e2e24fb8f3ad7e56e588d8b"
+    "rfc3161.py": "762debb528c7d213a50e89206a6ee0b90546688e41c582697ddd318939c3c5ad"
   },
   "format": "omega-nucleo-manifest/1",
-  "nucleo_commit": "bed7c7d921978b1981691f413054eff22f7efa12",
+  "nucleo_commit": "54c9b0f1bf1ed5dd932e18fae29867f317f7cdbc",
   "nucleo_version": "0.11.0"
 }

@@ -51,10 +51,11 @@ import os
 import re
 import shutil
 import subprocess  # nosec B404 - fixed-arg openssl calls, no shell
+import time
 from typing import Dict, List, Optional, Tuple
 
 from . import _crl_fetch, _tsa_keyid
-from ._nucleo import openssl as _nucleo_openssl
+from ._nucleo import openssl as _nucleo_openssl, rfc3161
 from ._nucleo.files import private_tmpdir
 
 
@@ -569,6 +570,55 @@ def _gen_time_of_der(tst) -> Optional[int]:
         return None
 
 
+def _as_the_core(out: Dict, raw: bytes, ca_file: str, untrusted_pem: bytes, at: Optional[int], exe: str, d: str, timeout: int,
+                 write) -> Dict:
+    """0.19.0: rules 9 and 10 of the common core, on a granted reply over the expected digest. A token taken so far is refused
+    for what a good signature and a good path do not say (`rfc3161.token_problem`, asked with the paths found here); one
+    refused so far is taken when `rfc3161.token_check` verifies it: `openssl ts -verify` does not read every valid token"""
+    if not (out["granted"] and out["imprint_ok"]):
+        return out
+    with open(ca_file, "rb") as f:
+        pem = f.read()
+    settings = b"-----BEGIN TRUSTED" in pem   # openssl's own trust settings, which the core does not read
+    try:
+        token = rfc3161.token_of(raw)
+        if out["crypto_verified"]:
+            anchors = _tsa_keyid._loaded(exe, ca_file, timeout, _run_openssl) if settings else _tsa_keyid.pem_ders(pem)
+            others = _tsa_keyid.reply_certificates(raw) + _tsa_keyid.pem_ders(untrusted_pem)
+            some = os.path.join(d, "core_tops.pem")
+
+            def problem(signer: bytes) -> Optional[str]:
+                def stands(tops, below) -> bool:
+                    write(some, b"".join(map(_tsa_keyid._pem, tops)))
+                    return _tsa_keyid.path_problem(exe, signer, below, some, d, timeout, _run_openssl, write, at) is None
+                return rfc3161.token_problem(token, signer, anchors, others, stands)
+            # the signer is the certificate the token names first, as openssl or _tsa_keyid has checked
+            found = [problem(c) for c in dict.fromkeys([*others, *anchors])]
+            why = None if None in found else found[0] if found else "not_read"
+            if why:
+                out.update(verified=False, crypto_verified=False, reason=_CORE_WHY[why])
+        elif not settings:
+            oid, imprint = _nucleo_openssl.token_imprint(raw)
+            got, why = rfc3161.token_check(pem, env=dict(os.environ), timeout=timeout, untrusted=untrusted_pem)(
+                token, rfc3161.HASHES.get(oid, ""), imprint, int(time.time()) if at is None else at)
+            if why == "not_run":
+                raise CheckNotRun("openssl did not run, or gave no answer within the timeout, for the check of the common core")
+            if got == rfc3161.VERIFIED:
+                out.update(verified=True, crypto_verified=True)
+                out.pop("reason", None)
+                out.pop("note", None)
+    except (ValueError, IndexError):
+        if out["crypto_verified"]:
+            out.update(verified=False, crypto_verified=False, reason=_CORE_WHY["not_read"])
+    return out
+
+
+_CORE_WHY = {"not_read": "a member of the token is not in the form of RFC 3161",
+             "gen_time": "genTime is not in the form of RFC 3161 section 2.4.2 (YYYYMMDDhhmmss[.s...]Z)",
+             "critical_extension": "the token has a critical extension that is not known",
+             "named_certificate": "the certificates the token names are not its signer and the path up from it"}
+
+
 def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
            ca_file: Optional[str] = None, at_time: Optional[int] = None, untrusted: Optional[str] = None,
            at_gen_time: bool = False) -> Dict:
@@ -602,7 +652,10 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     0.18.0: every key of the path, the signer's, an intermediate's and the root's, and the digest of the token's signature must
     be admitted (rule 6 and rule 5 of the common core, `_nucleo/`) on the day of `at_time`, else today, also with
     `at_gen_time`: genTime is the token's own word. RSA below 3000 bits and SHA-224 are admitted before 2029-01-01, RSA of
-    1024 bits and secp256k1 are not. openssl is not given the others; `reason` names them when the token is refused."""
+    1024 bits and secp256k1 are not. openssl is not given the others; `reason` names them when the token is refused.
+
+    0.19.0: a genTime not in the form of RFC 3161 2.4.2, a critical extension that is not known and certificates named that
+    are not the path are a refusal (`_as_the_core`)."""
     if at_time is not None and (isinstance(at_time, bool) or not isinstance(at_time, int) or not 0 <= at_time <= 253402300799):
         raise ValueError("at_time must be an int of seconds since the epoch, 0 to 9999-12-31T23:59:59Z, not %r" % (at_time,))
     if not isinstance(at_gen_time, bool):
@@ -692,7 +745,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
                 out["reason"] = "the TSA did not grant the request"
             elif not imprint_ok:
                 out["reason"] = "message imprint differs from the expected digest"
-            return out
+            return _as_the_core(out, raw, ca_file, untrusted_pem, when, exe, d, timeout, _write)
         at = [] if when is None else ["-attime", str(when)]
         opts: List[str] = []
         if untrusted is not None:
@@ -748,7 +801,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             out["reason"] = _tsa_keyid.left_out(out["reason"], day, left)
         elif not imprint_ok:
             out["reason"] = "message imprint differs from the expected digest"
-        return out
+        return _as_the_core(out, raw, ca_file, untrusted_pem, when, exe, d, timeout, _write)
     except CheckNotRun:
         raise
     except Exception as e:  # noqa: BLE001

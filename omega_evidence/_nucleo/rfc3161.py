@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 Roberto Locatelli
 """One RFC 3161 time-stamp token checked step by step: `token_check` (0.11.0). Rule 9 of "A check by openssl" in README.md.
+`token_problem` is the part of it for a work with its own check of the signature and the path: rule 10.
 
 `openssl ts -verify` reads the token as PKCS #7. It cannot check a token signed with RSASSA-PSS, one that carries an OCSP
 response among its revocation data, one whose signer is named by subjectKeyIdentifier: all three are RFC 5652, and the
@@ -26,6 +27,8 @@ OIDS = {name: oid for oid, name in HASHES.items()}
 # violated: `imprint`, `signature`; any other word is a check not made, or not passed, that proves nothing against the token
 WHY = ("imprint", "signature", "not_read", "no_signer", "signature_not_checked", "signature_digest", "signer_attributes",
        "tsa_name", "no_trust_anchor", "key", "path", "not_run")
+# token_problem: `named_certificate` is of signingCertificate, the others of the TSTInfo
+PROBLEMS = ("not_read", "gen_time", "critical_extension", "named_certificate")
 _GRANTED = b"\x30\x03\x02\x01\x00"   # PKIStatusInfo: openssl.py reads a TimeStampResp, a token is a part of it
 _CONTENT_TYPE, _TST_INFO = "1.2.840.113549.1.9.3", "1.2.840.113549.1.9.16.1.4"
 _ESS, _ESS_V2 = "1.2.840.113549.1.9.16.2.12", "1.2.840.113549.1.9.16.2.47"   # RFC 2634 5.4 (SHA-1), RFC 5035 3
@@ -150,7 +153,7 @@ def _essids(token: _Token) -> List[Tuple[str, List[List[Tuple[int, bytes]]]]]:
 def _signer_problem(token: _Token, signer: bytes) -> Optional[str]:
     """What `ts -verify` asks beside the signature and the path: the signed attributes name this content (RFC 5652 11.1)
     and this certificate (RFC 3161 2.4.2, RFC 5816), and the field tsa, when there, one of its names. The certificates
-    named after the signer's are for the path: `_essids`, in token_check. ValueError or IndexError: not read"""
+    named after the signer's are for the path: `_off_path`, in token_check. ValueError or IndexError: not read"""
     items, inside = _o._der_items, _o._inside
     tbs = inside(inside(items(signer)[0], 0x30)[0], 0x30)
     # of version 3: without extensions a certificate has no timeStamping, and its path is refused below
@@ -173,6 +176,94 @@ def _signer_problem(token: _Token, signer: bytes) -> Optional[str]:
         if not any(_same(one, n) for n in names):
             return "tsa_name"
     return None
+
+
+def _form_problem(token: bytes, parts: _Token) -> Optional[str]:
+    """Rule 10, the TSTInfo: genTime in the form of RFC 3161 2.4.2, no critical extension but qcStatements"""
+    try:
+        _o.token_time(reply_of(token))
+    except _o.TokenTimeRefused as e:
+        if e.reason != "accuracy":   # not of this rule: token_check asks for it itself
+            return e.reason
+    for field in parts.tst[5:]:
+        for extension in _o._inside(field, 0xA1) if field[0] == 0xA1 else []:
+            kind, *critical, _ = _o._inside(extension, 0x30)
+            if kind[0] != 0x06 or len(critical) > 1 or (critical not in ([], [(0x01, b"\0")])
+                                                        and _o._oid(kind[1]) != _QC_STATEMENTS):
+                return "critical_extension"
+    return None
+
+
+def _subject(cert: bytes) -> Optional[Tuple]:
+    """The subject of a certificate as openssl compares it; None when it is not read"""
+    try:
+        tbs = _o._inside(_o._inside(_o._der_items(cert)[0], 0x30)[0], 0x30)
+        return _canonical_name(_o._tlv(*tbs[5 if tbs[0][0] == 0xA0 else 4]))
+    except (ValueError, IndexError):
+        return None
+
+
+Stands = Callable[[List[bytes], List[bytes]], bool]
+
+
+def _limited(ids: Sequence[Tuple[str, List[List[Tuple[int, bytes]]]]], others: Sequence[bytes]) -> List[bytes]:
+    """Rule 10, second half of `named_certificate`, and the only place of it: an attribute that names more than the signer
+    limits the path to what it names and the anchors (RFC 5035 3 and 5). `return list(others)` takes it away"""
+    return [c for c in others if all(any(_names(one, kind, c) for one in named) for kind, named in ids if len(named) > 1)]
+
+
+def _off_path(parts: _Token, signer: bytes, anchors: Sequence[bytes], others: Sequence[bytes], stands: Stands) -> bool:
+    """Rule 10, `named_certificate`: whether no path made of `anchors` and `others` agrees with the certificates named after
+    the signer's. ValueError or IndexError: not read"""
+    named = _essids(parts)
+    if not named or any(len(ids) > 1 + MAX_NAMED for _, ids in named):
+        return True
+    given = _limited(named, others)
+    each: List[List[bytes]] = []
+    for kind, ids in named:
+        for one in ids[1:]:
+            certs = [c for c in dict.fromkeys([*anchors, *given]) if _names(one, kind, c)]
+            each += [certs] if certs not in each else []
+    if not each:
+        return False
+    hit = dict.fromkeys(c for certs in each for c in certs)
+    # a certificate not named with the subject of one that is (a cross-certificate, a root made again) is another way up,
+    # and would hide that the named one is of a path
+    subjects = {_subject(c) for c in hit}
+    free = [c for c in anchors if c not in hit and _subject(c) not in subjects]
+    below = [c for c in given if c in hit or _subject(c) not in subjects]
+    below += [c for c in anchors if c in hit and c not in below]   # an anchor may also be in the middle of a longer path
+
+    def through_all(top: List[bytes], below: List[bytes]) -> bool:
+        return stands(top, below) and not any(
+            stands([c for c in top if c not in certs], [c for c in below if c not in certs]) for certs in each)
+
+    def beyond(top: bytes) -> bool:
+        """the path goes on above an anchor (or the signer, when it is one) up to `top`, which is named"""
+        way = [c for c in [*below, *free] if c != top]
+        return through_all([top], way) and (signer in anchors or not stands([top], [c for c in way if c not in anchors]))
+    # a named one that is not given takes nothing away, so the path still stands without it: refused
+    return not (any(through_all(top, below) for top in [*([c] for c in anchors if c in hit), free] if top)
+                or any(beyond(c) for c in hit))
+
+
+def token_problem(token: bytes, signer: bytes, anchors: Sequence[bytes], others: Sequence[bytes],
+                  stands: Stands) -> Optional[str]:
+    """Rule 10: one of PROBLEMS, or None. For a work that has verified the signature of `token` (a ContentInfo) with the
+    certificate `signer`, and a path of it; the signature, the path and the imprint are not looked at here.
+
+    `signer`, `anchors` and `others`: certificates in DER; `others` are those a path may go through (the token's, those
+    given to build it). `stands(tops, below)`: whether a valid path of `signer` ends in one of `tops`, going through
+    `below` alone (both taken from `anchors` and `others`); it is asked only when the token names more than its signer."""
+    try:
+        parts = _read(token)
+        why = _form_problem(token, parts)
+        if why is None and (not all(_names(ids[0], kind, signer) for kind, ids in _essids(parts))
+                            or _off_path(parts, signer, anchors, others, stands)):
+            why = "named_certificate"
+        return why
+    except (ValueError, IndexError):
+        return "not_read"
 
 
 def _ders(pem: bytes) -> List[Tuple[bytes, bytes]]:
@@ -216,9 +307,8 @@ def token_check(anchors: Optional[bytes], *, env: Mapping[str, str], timeout: fl
         der = base64.b64decode(b"".join(leaf.split(b"-----")[2].split()))
         try:
             why = _signer_problem(parts, der)
-            others = [(kind, one) for kind, ids in _essids(parts) for one in ids[1:]]
         except (ValueError, IndexError):
-            why, others = "signer_attributes", []
+            why = "signer_attributes"
         if why or _o.weak_token_signature(reply_of(token), at=day):
             return NOT_ESTABLISHED, why or "signature_digest"
         if anchors is None:
@@ -253,15 +343,10 @@ def token_check(anchors: Optional[bytes], *, env: Mapping[str, str], timeout: fl
             if out == {"weak_key"} and not path(anchors, b"".join(map(_pem, parts.certificates)) + untrusted, False):
                 out = set()
             return NOT_ESTABLISHED, "key" if out else "path"
-        # a certificate the signer names after its own (RFC 2634 5.4) is one of the path, as `ts -verify` asks
-        # (crypto/ess/ess_lib.c, find): it is one given here, and without it there is no path. A path found without rule
-        # 3 is still built when a certificate off it is taken away, so rule 3 is tried again only when it gave the path
         try:
-            for kind, cert_id in others:
-                kept = [[b for b, c in _ders(pem) if not _names(cert_id, kind, c)] for pem in (roots, below)]
-                if [len(k) for k in kept] == [len(_ders(roots)), len(_ders(below))] or path(*(b"".join(
-                        b + b"\n" for b in k) for k in kept), above=how == 2):
-                    return NOT_ESTABLISHED, "signer_attributes"
+            tops, rest = ([c for _, c in _ders(pem)] for pem in (roots, below))
+            if _off_path(parts, der, tops, rest, lambda a, b: path(b"".join(map(_pem, a)), b"".join(map(_pem, b))) > 0):
+                return NOT_ESTABLISHED, "signer_attributes"
         except (ValueError, IndexError):
             return NOT_ESTABLISHED, "signer_attributes"
         return VERIFIED, ""
@@ -273,14 +358,9 @@ def token_check(anchors: Optional[bytes], *, env: Mapping[str, str], timeout: fl
             if _o.token_imprint(reply_of(token)) != (OIDS[name], imprint):
                 return VIOLATED, "imprint"
             parts = _read(token)
-            _o.token_time(reply_of(token))   # genTime in the form of RFC 3161 2.4.2: OpenSSL 3 takes others, 4 does not
-            for field in parts.tst[5:]:
-                for extension in _o._inside(field, 0xA1) if field[0] == 0xA1 else []:
-                    kind, *critical, _ = _o._inside(extension, 0x30)
-                    # RFC 3161 2.4.2, RFC 5280 4.2: a critical extension that is not known is a refusal
-                    if kind[0] != 0x06 or len(critical) > 1 or (critical not in ([], [(0x01, b"\0")])
-                                                                and _o._oid(kind[1]) != _QC_STATEMENTS):
-                        raise ValueError("a critical extension")
+            _o.token_time(reply_of(token))   # the accuracy too (rule 7)
+            if _form_problem(token, parts):
+                return NOT_ESTABLISHED, "not_read"
         except (ValueError, IndexError):
             return NOT_ESTABLISHED, "not_read"
         folder = private_tmpdir("nucleo-tst-")

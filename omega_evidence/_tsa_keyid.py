@@ -664,9 +664,13 @@ def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, tim
            write: Callable[[str, bytes], None], untrusted_pem: bytes = b"", at_time: Optional[int] = None) -> Optional[str]:
     """steps (2)-(4) for the signer certificate of step (1): None when the token is established under `ca_file`, else
     why not."""
-    why = _attributes_and_tsa(facts, signer_der)
-    if why is not None:
-        return why
+    return _attributes_and_tsa(facts, signer_der) or path_problem(
+        exe, signer_der, facts["certificates"] + pem_ders(untrusted_pem), ca_file, tmp, timeout, run, write, at_time)
+
+
+def path_problem(exe: str, signer_der: bytes, below: List[bytes], ca_file: str, tmp: str, timeout: int, run: Callable,
+                 write: Callable[[str, bytes], None], at_time: Optional[int] = None) -> Optional[str]:
+    """step (4): None when a valid path goes from the signer through the certificates `below` (DER) to a root of `ca_file`"""
     sp, up = os.path.join(tmp, "ski_signer2.pem"), os.path.join(tmp, "ski_untrusted.pem")
     write(sp, _pem(signer_der))
     when = [] if at_time is None else ["-attime", str(at_time)]
@@ -681,9 +685,9 @@ def anchor(exe: str, facts: Dict, signer_der: bytes, ca_file: str, tmp: str, tim
             some = anchors_above(exe, sp, ca_file, ["-untrusted", up] + when, tmp, timeout, run, write)
             p = verify(some) if some else p
         return p
-    p = attempt(b"".join(_pem(c) for c in facts["certificates"]) + untrusted_pem, run)
+    p = attempt(b"".join(map(_pem, below)), run)
     if p.returncode != 0 and not another_path(
-            exe, signer_der, facts["certificates"] + pem_ders(untrusted_pem), when, tmp, timeout, run, write,
+            exe, signer_der, below, when, tmp, timeout, run, write,
             lambda path, run: attempt(b"".join(_pem(c) for c in [signer_der] + path), run).returncode == 0):
         lines = [ln for ln in (p.stderr or b"").decode("utf-8", "replace").splitlines() if ln.strip()]
         # "error 10 at 0 depth lookup: certificate has expired" says why; the line after it only "verification failed"
