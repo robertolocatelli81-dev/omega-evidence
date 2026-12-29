@@ -164,11 +164,11 @@ def read_record(der: bytes) -> Record:
         raise RecordRefused("shape", "EvidenceRecord")
     fields = _seq(top[0], "EvidenceRecord")
     tags = [t for t, _ in fields]
+    if tags[0] == 0x02 and fields[0][1] != b"\x01":   # first: the fields of another version are not a wrong shape
+        raise RecordRefused("version", "version")
     if tags[0] != 0x02 or tags[1:2] != [0x30] or tags[-1] != 0x30 or tags[2:-1] not in ([], [0xA0], [0xA1], [0xA0, 0xA1]) \
             or len(tags) < 3:
         raise RecordRefused("shape", "EvidenceRecord")
-    if fields[0][1] != b"\x01":
-        raise RecordRefused("version", "version")
     algorithms = tuple(_algorithm(a, "digestAlgorithms") for a in _seq(fields[1], "digestAlgorithms"))
     middle = dict(fields[2:-1])
     infos = _attributes(_seq((0xA0, middle[0xA0]), "cryptoInfos", 0xA0), "cryptoInfos") if 0xA0 in middle else ()

@@ -30,6 +30,8 @@ _GRANTED = b"\x30\x03\x02\x01\x00"   # PKIStatusInfo: openssl.py reads a TimeSta
 _CONTENT_TYPE, _TST_INFO = "1.2.840.113549.1.9.3", "1.2.840.113549.1.9.16.1.4"
 _ESS, _ESS_V2 = "1.2.840.113549.1.9.16.2.12", "1.2.840.113549.1.9.16.2.47"   # RFC 2634 5.4 (SHA-1), RFC 5035 3
 _ALT_NAME = "2.5.29.17"
+_QC_STATEMENTS = "1.3.6.1.5.5.7.1.3"   # ETSI EN 319 422 V1.1.1, 9.1: in the TSTInfo of a qualified time-stamp; not read here
+MAX_NAMED = 8   # ESSCertIDs after the signer's in one attribute: each one is some runs of openssl
 # openssl's own words for a signature, or a messageDigest, that does not hold; any other failure is a check not made
 _BAD = re.compile(rb":(?:verification failure|content verify error|digest failure|signature failure|bad signature)\b")
 # a library that will not compute with this key or digest (a FIPS provider, a policy of the system) also ends in _BAD
@@ -114,33 +116,51 @@ def _same(a: Tuple[int, bytes], b: Tuple[int, bytes]) -> bool:
     return a[0] == b[0] and (_canonical_name(a[1]) == _canonical_name(b[1]) if a[0] == 0xA4 else a[1] == b[1])
 
 
+def _names(cert_id: List[Tuple[int, bytes]], kind: str, cert: bytes) -> bool:
+    """One ESSCertID (RFC 2634 5.4.1) or ESSCertIDv2 (RFC 5035 4) is of this certificate: its hash, and its issuer and
+    serial number when given. ValueError or IndexError: not read"""
+    inside = _o._inside
+    cert_id, name = list(cert_id), "sha1" if kind == _ESS else "sha256"
+    if kind == _ESS_V2 and cert_id[0][0] == 0x30:
+        name = HASHES.get(_o._oid(inside(cert_id.pop(0), 0x30)[0][1]), "")
+    if not name or cert_id[0] != (0x04, hashlib.new(name, cert, usedforsecurity=False).digest()) or len(cert_id) > 2:
+        return False
+    if len(cert_id) == 2:
+        tbs = inside(inside(_o._der_items(cert)[0], 0x30)[0], 0x30)
+        names, number = inside(cert_id[1], 0x30)
+        one, = inside(names, 0x30)
+        return number == tbs[1] and _same(one, (0xA4, _o._tlv(*tbs[3])))
+    return True
+
+
+def _essids(token: _Token) -> List[Tuple[str, List[List[Tuple[int, bytes]]]]]:
+    """(attribute, its ESSCertIDs) of signingCertificate and signingCertificateV2, each at most once; none when neither is
+    there or one is there twice. ValueError: not read"""
+    inside = _o._inside
+    named = [(kind, one) for kind in (_ESS, _ESS_V2) for one in token.attributes.get(kind, [])]
+    if not named or len({kind for kind, _ in named}) != len(named):
+        return []
+    out = []
+    for kind, values in named:
+        value, = values
+        out.append((kind, [inside(one, 0x30) for one in inside(inside(value, 0x30)[0], 0x30)]))
+    return out
+
+
 def _signer_problem(token: _Token, signer: bytes) -> Optional[str]:
     """What `ts -verify` asks beside the signature and the path: the signed attributes name this content (RFC 5652 11.1)
-    and this certificate (RFC 3161 2.4.2, RFC 5816), and the field tsa, when there, one of its names. ValueError or
-    IndexError: not read"""
+    and this certificate (RFC 3161 2.4.2, RFC 5816), and the field tsa, when there, one of its names. The certificates
+    named after the signer's are for the path: `_essids`, in token_check. ValueError or IndexError: not read"""
     items, inside = _o._der_items, _o._inside
     tbs = inside(inside(items(signer)[0], 0x30)[0], 0x30)
     # of version 3: without extensions a certificate has no timeStamping, and its path is refused below
-    serial, issuer, subject = tbs[1], (0xA4, _o._tlv(*tbs[3])), (0xA4, _o._tlv(*tbs[5]))
+    subject = (0xA4, _o._tlv(*tbs[5]))
     if [[(t, _o._oid(v)) for t, v in one] for one in token.attributes.get(_CONTENT_TYPE, [])] != [[(0x06, _TST_INFO)]]:
         return "signer_attributes"
-    named = [(kind, one) for kind in (_ESS, _ESS_V2) for one in token.attributes.get(kind, [])]
-    if not named or len({kind for kind, _ in named}) != len(named):
+    named = _essids(token)
+    # the first of each is the signer's (RFC 5035 3)
+    if not named or any(not _names(ids[0], kind, signer) or len(ids) > 1 + MAX_NAMED for kind, ids in named):
         return "signer_attributes"
-    for kind, values in named:
-        value, = values
-        ids = inside(inside(value, 0x30)[0], 0x30)
-        cert_id = inside(ids[0], 0x30)   # the first is the signer's (RFC 5035 3)
-        name = "sha1" if kind == _ESS else "sha256"
-        if kind == _ESS_V2 and cert_id[0][0] == 0x30:
-            name = HASHES.get(_o._oid(inside(cert_id.pop(0), 0x30)[0][1]), "")
-        if not name or cert_id[0] != (0x04, hashlib.new(name, signer, usedforsecurity=False).digest()) or len(cert_id) > 2:
-            return "signer_attributes"
-        if len(cert_id) == 2:
-            names, number = inside(cert_id[1], 0x30)
-            one, = inside(names, 0x30)
-            if number != serial or not _same(one, issuer):
-                return "signer_attributes"
     tsa = [v for t, v in token.tst[5:] if t == 0xA0]
     if tsa:
         one, = items(tsa[0])
@@ -153,6 +173,11 @@ def _signer_problem(token: _Token, signer: bytes) -> Optional[str]:
         if not any(_same(one, n) for n in names):
             return "tsa_name"
     return None
+
+
+def _ders(pem: bytes) -> List[Tuple[bytes, bytes]]:
+    """(block, DER) of each certificate of a PEM that admitted_certificates gave"""
+    return [(b, base64.b64decode(b"".join(b.split(b"\n")[1:-1]))) for b in _o._certificates(pem)]
 
 
 def _pem(der: bytes) -> bytes:
@@ -191,8 +216,9 @@ def token_check(anchors: Optional[bytes], *, env: Mapping[str, str], timeout: fl
         der = base64.b64decode(b"".join(leaf.split(b"-----")[2].split()))
         try:
             why = _signer_problem(parts, der)
+            others = [(kind, one) for kind, ids in _essids(parts) for one in ids[1:]]
         except (ValueError, IndexError):
-            why = "signer_attributes"
+            why, others = "signer_attributes", []
         if why or _o.weak_token_signature(reply_of(token), at=day):
             return NOT_ESTABLISHED, why or "signature_digest"
         if anchors is None:
@@ -203,27 +229,58 @@ def token_check(anchors: Optional[bytes], *, env: Mapping[str, str], timeout: fl
         if not roots:
             return NOT_ESTABLISHED, "key" if set(left) & set(_o.KEY_REASONS) else "no_trust_anchor"
         below, more = _o.admitted_certificates(b"".join(map(_pem, parts.certificates)) + untrusted, at=day)
+
         # shortcut: openssl builds on the first of two certificates of one name in `below` and does not go back; a valid
         # path beside it is then `path`, not established. Search the paths, as omega-evidence `another_path`, if a token
         # needs it
-        options = ["-attime", str(at), *(["-untrusted", put("below.pem", below)] if below else [])]
+        def path(roots: bytes, below: bytes, above: bool = True) -> int:
+            """0: none; 1: the path openssl builds on these files; 2: one of rule 3"""
+            options = ["-attime", str(at), *(["-untrusted", put("below.pem", below)] if below else [])]
 
-        def whole(ca_file: str) -> bool:
-            return run(["verify", *_o.LOOSE, "-purpose", "timestampsign", "-CAfile", ca_file, "-no-CApath", "-no-CAstore",
-                        *options, signer]).returncode == 0
-        ca_file = put("anchors.pem", roots)
-        if whole(ca_file):
-            return VERIFIED, ""
-        one = _o.anchors_above(signer, ca_file, options, folder, run)
-        if one and whole(one):
-            return VERIFIED, ""
-        return NOT_ESTABLISHED, "key" if set(left + more) & set(_o.KEY_REASONS) else "path"
+            def whole(ca_file: str) -> bool:
+                return run(["verify", *_o.LOOSE, "-purpose", "timestampsign", "-CAfile", ca_file, "-no-CApath",
+                            "-no-CAstore", *options, signer]).returncode == 0
+            ca_file = put("anchors.pem", roots)
+            if whole(ca_file):
+                return 1
+            one = above and _o.anchors_above(signer, ca_file, options, folder, run)
+            return 2 if one and whole(one) else 0
+        how = path(roots, below)
+        if not how:
+            # rule 6: `key` when a key left out is why. One that is only weak may be of a certificate off the path (a
+            # file of many roots has some): then the files as given have no path either, and the word is `path`
+            out = set(left + more) & set(_o.KEY_REASONS)
+            if out == {"weak_key"} and not path(anchors, b"".join(map(_pem, parts.certificates)) + untrusted, False):
+                out = set()
+            return NOT_ESTABLISHED, "key" if out else "path"
+        # a certificate the signer names after its own (RFC 2634 5.4) is one of the path, as `ts -verify` asks
+        # (crypto/ess/ess_lib.c, find): it is one given here, and without it there is no path. A path found without rule
+        # 3 is still built when a certificate off it is taken away, so rule 3 is tried again only when it gave the path
+        try:
+            for kind, cert_id in others:
+                kept = [[b for b, c in _ders(pem) if not _names(cert_id, kind, c)] for pem in (roots, below)]
+                if [len(k) for k in kept] == [len(_ders(roots)), len(_ders(below))] or path(*(b"".join(
+                        b + b"\n" for b in k) for k in kept), above=how == 2):
+                    return NOT_ESTABLISHED, "signer_attributes"
+        except (ValueError, IndexError):
+            return NOT_ESTABLISHED, "signer_attributes"
+        return VERIFIED, ""
 
     def check(token: bytes, name: str, imprint: bytes, at: int) -> Tuple[str, str]:
+        if name not in OIDS:   # not a hash of HASHES: nothing is compared, so nothing is proven false
+            return NOT_ESTABLISHED, "not_read"
         try:
             if _o.token_imprint(reply_of(token)) != (OIDS[name], imprint):
                 return VIOLATED, "imprint"
             parts = _read(token)
+            _o.token_time(reply_of(token))   # genTime in the form of RFC 3161 2.4.2: OpenSSL 3 takes others, 4 does not
+            for field in parts.tst[5:]:
+                for extension in _o._inside(field, 0xA1) if field[0] == 0xA1 else []:
+                    kind, *critical, _ = _o._inside(extension, 0x30)
+                    # RFC 3161 2.4.2, RFC 5280 4.2: a critical extension that is not known is a refusal
+                    if kind[0] != 0x06 or len(critical) > 1 or (critical not in ([], [(0x01, b"\0")])
+                                                                and _o._oid(kind[1]) != _QC_STATEMENTS):
+                        raise ValueError("a critical extension")
         except (ValueError, IndexError):
             return NOT_ESTABLISHED, "not_read"
         folder = private_tmpdir("nucleo-tst-")

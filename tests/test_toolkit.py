@@ -5,6 +5,7 @@ Self-contained: imports only omega_evidence + stdlib. Positive and negative
 controls for every property; a fabricated pack must not pass."""
 
 import base64
+import contextlib
 import hashlib
 import json
 import math
@@ -2810,12 +2811,12 @@ class TestConcurrentAppend20260928(unittest.TestCase):
             self.assertEqual(errors, [])
             self._check(p, self.W * self.N)
 
-    def _processes(self, durability, sabotage):
+    def _processes(self, durability):
         import multiprocessing as mp
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "l.jsonl")
             ledger.Ledger(p).append({"genesis": True})
-            ps = [mp.Process(target=_mp_append_worker, args=(p, self.N, k, durability, sabotage)) for k in range(self.W)]
+            ps = [mp.Process(target=_mp_append_worker, args=(p, self.N, k, durability, False)) for k in range(self.W)]
             [x.start() for x in ps]; [x.join(120) for x in ps]
             codes = [x.exitcode for x in ps]
             lines = [ln for ln in Path(p).read_text(encoding="utf-8").split("\n") if ln.strip(" \t\r\n")]
@@ -2831,19 +2832,45 @@ class TestConcurrentAppend20260928(unittest.TestCase):
                     and len(lines) == 1 + self.W * self.N and len(idx) == len(set(idx))}
 
     def test_processes_sync_mode(self):
-        r = self._processes("sync", sabotage=False)
+        r = self._processes("sync")
         self.assertTrue(r["sound"], r)
 
     def test_processes_batch_mode(self):
-        r = self._processes("batch", sabotage=False)
+        r = self._processes("batch")
         self.assertTrue(r["sound"], r)
 
+    def _one_append_inside_another(self, sabotage):
+        """This process appends; between its re-reading of the file and its writing, another process appends once. With the file
+        lock that process waits, so it is waited for only a while (however long, the result is the same); without the lock
+        nothing stops it, and it is waited for until it ends: which one writes first is never left to the scheduler."""
+        import multiprocessing as mp
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "l.jsonl")
+            ledger.Ledger(p).append({"genesis": True})
+            lg = ledger.Ledger(p)
+            other = mp.Process(target=_mp_append_worker, args=(p, 1, 1, "sync", sabotage))
+            entry_locked = lg._entry_locked
+
+            def entry_then_the_other(data):
+                made = entry_locked(data)
+                other.start()
+                other.join(120 if sabotage else 2)
+                return made
+            patch, nothing = unittest.mock.patch, contextlib.nullcontext()
+            no_lock = patch.multiple(ledger, _lock_file=lambda fd, shared=False: None, _unlock_file=lambda fd: None)
+            with patch.object(lg, "_entry_locked", entry_then_the_other), no_lock if sabotage else nothing:
+                lg.append({"w": 0, "i": 0})
+            other.join(120)
+            text = Path(p).read_text(encoding="utf-8")
+            return other.exitcode, [json.loads(ln)["idx"] for ln in text.splitlines()], ledger.verify_text(text)[0]
+
     def test_positive_control_without_the_file_lock_the_ledger_breaks(self):
-        """Ablation: the same run with the file lock disabled in every worker. It must be ABLE to fail — a duplicate idx, a
-        broken chain, a missing line or a worker that saw a broken chain. Measured before the lock existed (28/09/2026,
-        4 x 200 appends): 401 lines of 801, verify FAIL, 200 duplicate idx. Three attempts, at least one must break."""
-        outcomes = [self._processes("sync", sabotage=True) for _ in range(3)]
-        self.assertTrue(any(not r["sound"] for r in outcomes), outcomes)
+        """Ablation: the same two appends, with the file lock and with it disabled in both processes. Without it the two write
+        the same idx and the chain is broken, every time (up to 0.18.0 a race of 4 processes, run three times: under load it
+        could end sound, and the test was red). Measured before the lock existed (28/09/2026, 4 x 200 appends): 401 lines of
+        801, verify FAIL, 200 duplicate idx."""
+        self.assertEqual(self._one_append_inside_another(sabotage=False), (0, [0, 1, 2], True))
+        self.assertEqual(self._one_append_inside_another(sabotage=True), (0, [0, 1, 1], False))
 
     def test_instance_resyncs_after_another_writer(self):
         """One instance keeps a stale view while a second one appends: the next append of the first must link to the

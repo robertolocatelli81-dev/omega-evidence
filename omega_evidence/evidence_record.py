@@ -110,9 +110,10 @@ def verify(record: bytes, files: Sequence[str], ca_file: Optional[str] = None, u
 
 
 def add_time_stamp(record: Optional[bytes], files: Sequence[str], tsa_url: str, hash_name: Optional[str] = None,
-                   timeout: int = 20) -> bytes:
+                   timeout: int = 20, before_asking: Callable[[], None] = lambda: None) -> bytes:
     """A new record over `files` (`record` None), or `record` with one more time-stamp of `tsa_url`: over the last one when
-    `hash_name` is None, else over the files and every earlier one with that hash. NotCreated otherwise."""
+    `hash_name` is None, else over the files and every earlier one with that hash. NotCreated otherwise. `before_asking` is
+    called when nothing is left but to ask the TSA; what it raises ends the work."""
     objects = [digest_of_file(p) for p in files]
     try:
         name, imprint = core.next_imprint(record, objects, hash_name)
@@ -126,6 +127,7 @@ def add_time_stamp(record: Optional[bytes], files: Sequence[str], tsa_url: str, 
     now = int(time.time())
     if record is not None:   # before the TSA is asked
         no_violation(record, now)
+    before_asking()
     got = timestamp.stamp(imprint.hex(), tsa_url, timeout, hash_name=name)
     if not got["anchored"]:
         raise NotCreated(got["note"])
@@ -187,7 +189,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             code = VERDICTS[receipt["outcome"]][1]
         else:
             old = None if a.command == "create" else read_regular(a.record, core.MAX_RECORD + 1)
-            der = add_time_stamp(old, a.files, a.tsa, a.hash)
+
+            def can_be_written() -> None:   # no time-stamp is asked for a record that then has no place
+                _write_new(out, b"")
+                os.unlink(out)
+            der = add_time_stamp(old, a.files, a.tsa, a.hash, before_asking=can_be_written)
             _write_new(out, der)
             last = core.read_record(der).chains[-1][-1]
             receipt, code = {"type": "rfc4998-evidence-record", "written": True, "bytes": len(der),
@@ -199,8 +205,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         why = os.strerror(e.errno) if isinstance(getattr(e, "errno", None), int) else str(e)
         if isinstance(e, ReadRefused):   # "<path>: <why>": the path stays out of a receipt, as for a file that is not there
             why = why.rpartition(": ")[2]
-        receipt, code = {"type": "rfc4998-evidence-record", "verdict": "NOT_ASSESSED", "outcome": "not_established",
-                         "reason": "%s: %s" % (type(e).__name__, why)}, 77
+        no = {"verdict": "NOT_ASSESSED", "outcome": "not_established"} if a.command == "verify" else {"written": False}
+        receipt, code = {"type": "rfc4998-evidence-record", **no, "reason": "%s: %s" % (type(e).__name__, why)}, 77
     return code if write_receipt(json.dumps(receipt, indent=1) + "\n") else EX_IOERR
 
 

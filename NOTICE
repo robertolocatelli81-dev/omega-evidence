@@ -84,7 +84,7 @@ cryptovalid-opencore's cryptovalid_tsa.py; the Ed25519 order checks of the Go, J
 JS verifiers (0.17.0) are copied from cryptovalid-opencore's verifiers (commit 1493494);
 all are by the same author, who licenses these files here under Apache-2.0.
 omega_evidence/_nucleo/ is an unmodified copy of omega-nucleo-comune 0.11.0
-(commit 9a77fd5, Apache-2.0, same author), made by its nucleo_sync.py; its LICENSE,
+(commit bed7c7d, Apache-2.0, same author), made by its nucleo_sync.py; its LICENSE,
 NOTICE and NUCLEO_MANIFEST.json are in that directory. signing.py and
 interop/sigstore.py use its ed25519_order, timestamp.py and _tsa_keyid.py its rules on the
 digest of a token and on the keys of a path (openssl.py), preservation.py its registry,

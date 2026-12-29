@@ -584,7 +584,12 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   the bounds (16 MiB, 64 time-stamps, 64 lists of a tree) and every reason word.
 - **Verify a new record.** `create` and `renew` check the hashes and the signature of what they write, not the authority's
   path to a root: that is what `verify --ca-file` is for. They write a new file, never over one that is there, and write
-  nothing when the record is, or would be, `violated` (exit 1) or cannot be read or stamped (exit 77).
+  nothing when the record is, or would be, `violated` (exit 1) or cannot be read or stamped (exit 77). The TSA is asked
+  last, once the new file could be made; the receipt says `"written": false` whenever there is no new record.
+- **The time `verify` takes** grows with the file of roots: every RSA key in it is tested before it is trusted (rule 6 of "A
+  check by openssl": the modulus is not a prime, not a power). With all the roots of a Debian system (148 certificates, 106
+  RSA keys) that is about 14 s, 11 of them for the 65 keys of 4096 bits (measured on 2026-12-29); with the one root of your
+  TSA, 0.2 s.
 - **A clock behind the authority's.** A time-stamp later than your clock is `future`, not established, until your clock gets
   there: right after `create` that can be a second (seen with a public authority on 2026-12-29).
 - **One file of a group** verifies alone; `other_hashes` says how many hashes of the group no given file has. The record does
@@ -592,6 +597,8 @@ from the record is never trust. `--untrusted` gives certificates to build a path
 - **Not covered:** revocation of the TSA certificates; the encryption of archived data (RFC 4998 section 6: an `encryptionInfo` is
   named in `remarks`, and the files checked are the ones given, as they are); a record inside a CMS signature (appendix A);
   the XML form of RFC 6283; the PDF and ASiC containers. OpenSSL 3.0 or later is needed: before, `not_established`.
+  Known and left so: a RSASSA-PSS signature over SHA-2 whose MGF1 is SHA-1 is taken; each run of openssl has 15 seconds, and
+  nothing bounds the time of a whole record, of up to 64 time-stamps.
 
 ## Release notes
 
@@ -615,7 +622,7 @@ from the record is never trust. `--untrusted` gives certificates to build a path
 - `timestamp.stamp(…, hash_name=)`: the digest may be one of another hash than SHA-256, the default.
 - **CI**: on macOS Python 3.9 and 3.14 on Arm, 3.10 and 3.14 on Intel, no longer the versions between them nor macOS 15 on Arm; the author runs
   3.9 to 3.14 on a Mac before a release. Linux and Windows are unchanged.
-- **The common core** is omega-nucleo-comune 0.11.0 (commit 9a77fd5); the CI checks it against the signed tag.
+- **The common core** is omega-nucleo-comune 0.11.0 (commit bed7c7d); the CI checks it against the signed tag.
 
 ### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
 

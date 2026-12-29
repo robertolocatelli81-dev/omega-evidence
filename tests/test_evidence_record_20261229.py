@@ -3,6 +3,7 @@
 """0.19.0: `omega-evidence-record`, evidence records of RFC 4998 in DER on files, with a TSA made by openssl behind a local
 HTTP server. The rule itself is tested where it is written, in omega-nucleo-comune."""
 import contextlib
+import errno
 import hashlib
 import http.server
 import io
@@ -198,6 +199,24 @@ class OnFiles(unittest.TestCase):
         with self.assertRaises(OSError), mock.patch.object(R, "open", create=True, side_effect=lambda *a: _Full(open(*a))):
             R._write_new(self.p("y.ers"), b"123")
         self.assertFalse(os.path.lexists(self.p("y.ers")))       # whole, or not at all
+
+    def test_no_tsa_is_asked_for_a_file_that_cannot_be_written(self):
+        self.make("create", "1.ers", "a")
+        asked = type(self).asked
+        for args in (("create", "no/x.ers", "a"), ("renew", "1.ers", "no/x.ers"),
+                     ("renew", "1.ers", "no/x.ers", "a", "--hash", "sha512")):
+            self.assertEqual(self.run_cli(*args, "--tsa", self.url), (77, {
+                "type": "rfc4998-evidence-record", "written": False,
+                "reason": "FileNotFoundError: " + os.strerror(errno.ENOENT)}), args)
+        self.assertEqual(type(self).asked, asked)
+        # what is proven wrong is still said first
+        got, receipt = self.run_cli("renew", "1.ers", "no/x.ers", "b", "--hash", "sha512", "--tsa", self.url)
+        self.assertEqual((got, receipt["written"]), (1, False), receipt)
+        # and the look leaves nothing behind when the TSA then refuses
+        with mock.patch.object(type(self), "change", staticmethod(lambda reply: b"no")):
+            self.assertEqual(self.run_cli("create", "x.ers", "a", "--tsa", self.url)[0], 77)
+        self.assertEqual(type(self).asked, asked + 1)
+        self.assertEqual(sorted(os.listdir(self.d)), ["1.ers", "a", "b", "c"])
 
     def test_usage(self):
         self.make("create", "x.ers", "a")

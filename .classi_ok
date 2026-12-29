@@ -14,8 +14,8 @@ C15 omega_evidence/interop/sdjwt.py:325 1 e 0 si comportano come True e False: c
 C19 omega_evidence/interop/aat.py:2420 un file mancante dà verified False «ca_file not found» su ogni token (misurato 26/12/2026); senza token nella catena il file non serve
 C34 verifiers/closed_schema_mutants.py:384 `--only` vuoto fa girare tutti i verificatori: il ramo più severo, banco di prova
 C35 omega_evidence/interop/aat.py:2450 il valore vuoto è già rifiutato da _refuse_empty con exit 2 (tests/test_silent_cli_20261226.py)
-C41 README.md:680 nota storica della 0.18.0: il nucleo era 0.10.0 allora
-C41 README.md:709 nota storica della 0.17.0: il nucleo era 0.7.0 allora
+C41 README.md:689 nota storica della 0.18.0: il nucleo era 0.10.0 allora
+C41 README.md:718 nota storica della 0.17.0: il nucleo era 0.7.0 allora
 C48 omega_evidence/verifier.py:878 «--» è rifiutato prima di argparse, da solo e come valore: exit 2 su 3.9 e 3.13 (misurato 26/12/2026)
 C59 omega_evidence/ledger.py:589 0.0 e false non passano: loads_strict rifiuta i numeri con la virgola, la guardia il bool (misurato 26/12/2026)
 C81 tests/_ogni_sistema.py:125 figlio nostro non ancora atteso: finché manca wait() resta zombie e /proc/<pid>/stat esiste
@@ -36,6 +36,6 @@ C115 tests/test_stamp_granted.py:256 l'esito (applied, verified, fetched, anchor
 C115 tests/test_tsa_token_signature_digest_20261217.py:198 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
 C117 omega_evidence/timestamp.py:230 file scritto dalla funzione stessa in una cartella temporanea privata: non è mai una FIFO del chiamante
 C135 omega_evidence/_tsa_keyid.py:528 legge solo il file che openssl cms -signer ha appena scritto; None è un rifiuto
-C143 README.md:1555 nota storica della 0.11.3: i test erano 39 allora (oggi 42 eseguiti: 24 metodi, ereditati da più classi)
+C143 README.md:1564 nota storica della 0.11.3: i test erano 39 allora (oggi 42 eseguiti: 24 metodi, ereditati da più classi)
 C151 omega_evidence/_tsa_keyid.py:558 la ricerca si ferma all'ultimo END (`pem[:last]`): 50.000 BEGIN senza END in 0,003 s, con un END in fondo 0,026 s (misurato 26/12/2026)
-C123 tests/test_toolkit.py:1696 la chiamata a 4 argomenti è di evidence_record.verify (0.19.0), non di timestamp.verify che il test sostituisce
+C123 tests/test_toolkit.py:1697 la chiamata a 4 argomenti è di evidence_record.verify (0.19.0), non di timestamp.verify che il test sostituisce
