@@ -167,7 +167,7 @@ class TestCheckNotRun(unittest.TestCase):
                 with open(j(name + "/openssl.cmd"), "w") as f:
                     f.write('@"%s" "%s" %%*\n' % (sys.executable, j(name + ".py")))
             else:
-                with open(j(name + "/openssl"), "w") as f:
+                with open(j(name + "/openssl"), "w", newline="\n") as f:
                     f.write('#!/bin/sh\ncase "$*" in *%s*) sleep 3;; esac\nexec %s "$@"\n' % (word, EXE))
                 os.chmod(j(name + "/openssl"), 0o755)
         os.mkdir(j("empty"))
