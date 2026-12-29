@@ -613,6 +613,8 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   one file, time-stamped by two public authorities (DigiCert, Sectigo), which `verify` finds `verified` under the root
   certificates of the system.
 - `timestamp.stamp(…, hash_name=)`: the digest may be one of another hash than SHA-256, the default.
+- **CI**: on macOS Python 3.9 and 3.14 on Arm, 3.10 and 3.14 on Intel, no longer the versions between them nor macOS 15 on Arm; the author runs
+  3.9 to 3.14 on a Mac before a release. Linux and Windows are unchanged.
 - **The common core** is omega-nucleo-comune 0.11.0 (commit 9a77fd5); the CI checks it against the signed tag.
 
 ### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
@@ -982,7 +984,7 @@ in the six TSA paths (`stamp`, `pack.stamp_pack`, the three of `preservation`, `
 covered: the environment inherited by openssl is the caller's, passed as it is; what a process keeps in memory, in a
 core dump or in swap.
 
-The whole test suite now runs in CI on Linux, macOS and Windows, on Python 3.9 to 3.14, with and without `cryptography`
+The whole test suite runs in CI from this version on Linux, macOS and Windows, on Python 3.9 to 3.14 (since 0.19.0 on macOS 3.9 and 3.14 only), with and without `cryptography`
 (before: Linux only; on macOS arm64 and Windows, 3.9 is 3.9.13, the only 3.9 `setup-python` offers there). Where a
 system lacks a function the test uses its equivalent (`tests/_ogni_sistema.py`). It found five defects of the product
 on Windows, fixed with a test each:
@@ -2074,7 +2076,7 @@ The figures above are from CPython 3.11.2 only. The test suite (137 tests) was r
 3.11.2 and 3.13.15, each with `cryptography` 50.0.1, all green; the differential oracle over the four pack verifiers
 (Python 3.11.2, Go 1.27.1, JDK 27, Node 22.23) was run the same day on this tree: 0 disagreements over 193 cases, every
 runtime ML-DSA capable. The oracle exercises the pack verifiers, not the AAT module. Since 0.14.1 the whole test suite runs in
-CI on Linux, macOS and Windows, Python 3.9 to 3.14, with and without `cryptography`. Not measured here: NFS, other hardware.
+CI on Linux, macOS and Windows, Python 3.9 to 3.14, with and without `cryptography` (since 0.19.0 on macOS 3.9 and 3.14 only). Not measured here: NFS, other hardware.
 
 ## Tests
 
@@ -2111,8 +2113,8 @@ human approval. Install:
 pip install omega-evidence
 ```
 
-CI (`ci.yml`) runs the test suite on every push and pull request on Linux, macOS and Windows, Python 3.9 to 3.14, with and without
-`cryptography`, and the differential oracle with Go 1.27, JDK 27 and Node 24.
+CI (`ci.yml`) runs the test suite on every push and pull request on Linux and Windows, Python 3.9 to 3.14, with and without
+`cryptography`, on macOS with 3.9 and 3.14 (the author runs the versions between on a Mac before a release), and the differential oracle with Go 1.27, JDK 27 and Node 24.
 
 ## Contact and citation
 

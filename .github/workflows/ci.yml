@@ -27,8 +27,8 @@ jobs:
           python3 "$RUNNER_TEMP/nucleo/nucleo_sync.py" check .
 
   test:
-    # The whole suite on the three systems, every Python from the declared minimum (3.9) to the newest, with and
-    # without cryptography (the only declared dependency; the toolkit runs without it on pure-Python Ed25519).
+    # The whole suite on the three systems (macOS: the oldest and the newest Python, in test-macos), every Python from the declared
+    # minimum (3.9) to the newest, with and without cryptography (the only declared dependency; the toolkit runs without it on pure-Python Ed25519).
     # Where a system lacks a function the test uses that system's equivalent; it skips, with the reason, only what has none.
     # 3.9: ubuntu-24.04 (no 3.9 build for ubuntu-26.04 = ubuntu-latest); on macos-latest (arm64) and windows-latest
     # setup-python offers only 3.9.13, so 3.9 there is 3.9.13.
@@ -205,21 +205,15 @@ jobs:
   test-macos:
     # the name of the checks stays `test (<os>, <python>, <cryptography>)`: the protection of the main branch requires them by name
     name: test (${{ matrix.os }}, ${{ matrix.python-version }}, ${{ matrix.cryptography }})
-    # five at a time: an account runs five macOS jobs at once (docs.github.com/en/actions/reference/limits). Apart from
-    # `test`, so that the limit does not hold back the Linux and Windows jobs
+    # the oldest and the newest Python, with and without cryptography; the author runs the versions between on a Mac before a release
     strategy:
       fail-fast: false
-      max-parallel: 5
       matrix:
-        os: [macos-latest]
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]   # 3.14: the release build runs "3.x"
-        cryptography: ["yes", "no"]
-        include:   # the other processor and the macOS before the latest: the oldest Python published for each and the newest
-          - {os: macos-15, python-version: "3.9", cryptography: "yes"}
-          - {os: macos-15, python-version: "3.14", cryptography: "no"}
+        include:   # Intel, on the macOS before the latest and on the latest, after the latest on Arm
+          - {os: macos-latest, python-version: "3.9", cryptography: "no"}
+          - {os: macos-latest, python-version: "3.14", cryptography: "yes"}
           - {os: macos-15-intel, python-version: "3.10", cryptography: "yes"}
           - {os: macos-26-intel, python-version: "3.14", cryptography: "yes"}
-          - {os: macos-26-intel, python-version: "3.9", cryptography: "no"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps: *test-steps
