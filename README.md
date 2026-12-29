@@ -585,6 +585,8 @@ from the record is never trust. `--untrusted` gives certificates to build a path
 - **Verify a new record.** `create` and `renew` check the hashes and the signature of what they write, not the authority's
   path to a root: that is what `verify --ca-file` is for. They write a new file, never over one that is there, and write
   nothing when the record is, or would be, `violated` (exit 1) or cannot be read or stamped (exit 77).
+- **A clock behind the authority's.** A time-stamp later than your clock is `future`, not established, until your clock gets
+  there: right after `create` that can be a second (seen with a public authority on 2026-12-29).
 - **One file of a group** verifies alone; `other_hashes` says how many hashes of the group no given file has. The record does
   not say who made the files, nor that a group is complete.
 - **Not covered:** revocation of the TSA certificates; the encryption of archived data (RFC 4998 section 6: an `encryptionInfo` is
@@ -606,7 +608,9 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   omega-nucleo-comune repeats our side on every push.
 - **Records made here, read by another tool.** Five records of `create` and `renew` (a group of three files, then a time-stamp
   renewal, a hash-tree renewal with SHA-512 and one more time-stamp; one file with SHA-384), with a test authority: Bouncy
-  Castle 1.87 finds each file in each of them and accepts the signature of the last time-stamp.
+  Castle 1.87 finds each file in each of them and accepts the signature of the last time-stamp. The same on three records of
+  one file, time-stamped by two public authorities (DigiCert, Sectigo), which `verify` finds `verified` under the root
+  certificates of the system.
 - `timestamp.stamp(…, hash_name=)`: the digest may be one of another hash than SHA-256, the default.
 - **The common core** is omega-nucleo-comune 0.11.0 (commit 9a77fd5); the CI checks it against the signed tag.
 
