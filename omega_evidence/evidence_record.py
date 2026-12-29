@@ -44,7 +44,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from . import timestamp
 from ._nucleo import evidence_record as core
 from ._nucleo import rfc3161
-from ._nucleo.files import read_regular
+from ._nucleo.files import ReadRefused, read_regular
 from .verifier import EX_IOERR, CliParser, write_receipt
 
 CERTIFICATES_MAX_BYTES = 16 << 20
@@ -197,6 +197,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         receipt, code = {"type": "rfc4998-evidence-record", "written": False, "reason": str(e)}, 1 if e.violated else 77
     except Exception as e:  # noqa: BLE001 - a file not read, or a fault here: never a finding about the record
         why = os.strerror(e.errno) if isinstance(getattr(e, "errno", None), int) else str(e)
+        if isinstance(e, ReadRefused):   # "<path>: <why>": the path stays out of a receipt, as for a file that is not there
+            why = why.rpartition(": ")[2]
         receipt, code = {"type": "rfc4998-evidence-record", "verdict": "NOT_ASSESSED", "outcome": "not_established",
                          "reason": "%s: %s" % (type(e).__name__, why)}, 77
     return code if write_receipt(json.dumps(receipt, indent=1) + "\n") else EX_IOERR

@@ -603,8 +603,9 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   Commission (LGPL-2.1; commit 83af6c8, downloaded by commit and SHA-256, not kept here). 0.18.0 read none of them. 0.19.0
   reads 27; the other, `BIN-1_ER_malformed`, is not an EvidenceRecord. With the certificates each record carries taken as
   roots, which only a test may do, and one minute after its last time-stamp: 15 verified, 7 not established, 6 violated.
-  Bouncy Castle 1.87 reads 26, and gives the same answer on the hash of the data in 27 of the 28; on `ER-2Chains3ATS` it
-  finds the root wrong, where step 3 of RFC 4998 section 4.3 gives the hash that the time-stamp holds. The CI of
+  Bouncy Castle 1.87 reads 26: it refuses at reading also `er-asn1-tst-renewal-invalid`, which is invalid and is read here
+  and found `violated`. On the hash of the data its answer is the same in 27 of the 28; on `ER-2Chains3ATS` it finds the
+  root wrong, where step 3 of RFC 4998 section 4.3 gives the hash that the time-stamp holds. The CI of
   omega-nucleo-comune repeats our side on every push.
 - **Records made here, read by another tool.** Five records of `create` and `renew` (a group of three files, then a time-stamp
   renewal, a hash-tree renewal with SHA-512 and one more time-stamp; one file with SHA-384), with a test authority: Bouncy

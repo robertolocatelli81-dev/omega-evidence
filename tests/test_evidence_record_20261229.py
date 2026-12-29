@@ -180,6 +180,9 @@ class OnFiles(unittest.TestCase):
                 got, receipt = self.run_cli("create", "x.ers", "a", "--tsa", self.url)
             self.assertEqual((got, receipt["written"]), (code, False), receipt)
             self.assertFalse(os.path.lexists(self.p("x.ers")))
+        with mock.patch.object(R.core, "append_stamp", side_effect=ValueError("no")):   # a token the record does not take
+            self.assertEqual(self.run_cli("create", "x.ers", "a", "--tsa", self.url), (77, {
+                "type": "rfc4998-evidence-record", "written": False, "reason": "no"}))
         got, receipt = self.run_cli("create", "x.ers", "a", "--tsa", "http://user:pw@127.0.0.1/")
         self.assertEqual(got, 77)
         self.assertNotIn("pw", json.dumps(receipt))
@@ -200,7 +203,8 @@ class OnFiles(unittest.TestCase):
         self.make("create", "x.ers", "a")
         for args in ((), ("verify",), ("verify", "x.ers"), ("verify", "x.ers", ""), ("verify", "x.ers", "--", "a"),
                      ("verify", "x.ers", "a", "--ca-file="), ("verify", "x.ers", "a", "--ca-file", ""),
-                     ("verify", "x.ers", "a", "--ca", "f"), ("verify", "x.ers", "a", *self.trust, *self.trust),
+                     ("verify", "x.ers", "a", "--ca", "f"), ("--hel",), ("create", "y.ers", "a", "--ts", self.url),
+                     ("renew", "x.ers", "y.ers", "--ts", self.url), ("verify", "x.ers", "a", *self.trust, *self.trust),
                      ("create", "y.ers", "a"), ("create", "y.ers", "--tsa", self.url),
                      ("create", "y.ers", "a", "--tsa", self.url, "--hash", "sha1"),
                      ("create", "y.ers", "a", "--tsa", self.url, "--hash", "sha256", "--hash", "sha512"),
@@ -216,9 +220,17 @@ class OnFiles(unittest.TestCase):
             got, receipt = self.run_cli("verify", *args)
             self.assertEqual((got, receipt["verdict"]), (77, "NOT_ASSESSED"), args)
             self.assertNotIn(self.d, receipt["reason"])
+        no = {"type": "rfc4998-evidence-record", "verdict": "NOT_ASSESSED", "outcome": "not_established"}
         if hasattr(os, "mkfifo"):
             os.mkfifo(self.p("f"))
             self.assertEqual(self.run_cli("verify", "x.ers", "f")[0], 77)
+            for args in (("f", "a"), ("x.ers", "a", "--ca-file", self.p("f")), ("x.ers", "a", "--untrusted", self.p("f"))):
+                self.assertEqual(self.run_cli("verify", *args), (77, dict(no, reason="ReadRefused: not a regular file")), args)
+        with open(self.p("z"), "wb") as f:   # one byte over the bound of a file of certificates
+            f.write(b"\n" * ((16 << 20) + 1))
+        for option in ("--ca-file", "--untrusted"):
+            self.assertEqual(self.run_cli("verify", "x.ers", "a", option, self.p("z")),
+                             (77, dict(no, reason="ReadRefused: over 16777216 bytes")), option)
         with mock.patch.object(R, "write_receipt", return_value=False):
             self.assertEqual(self.run_cli("verify", "x.ers", "a", *self.trust), (74, None))
         with mock.patch.object(R.rfc3161._o, "run_openssl", side_effect=R.rfc3161._o.NotRun("missing", "x")):
