@@ -10,7 +10,7 @@ the algorithms of the one before were still allowed and covering it, after the p
 Record Syntax, Proposed Standard, August 2007, read on 2026-12-18), section 5.2, in its stronger form: every renewal
 hashes the data again (the "Hash-Tree Renewal"), so a new link may also change the hash function; a renewal uses a
 hash of 384 bits or more (ETSI TS 119 312 V2.1.1, clause 5.2.2, for archiving over 20 years). The container is
-JSON, not the ASN.1 of RFC 4998: this module does not read or write an EvidenceRecord.
+JSON, not the ASN.1 of RFC 4998: this module does not read or write an EvidenceRecord (evidence_record.py does).
 
 The module does no cryptography but hashing and reads no clock, file or network: the caller gives the data's
 digests, the time of the check, and a function that verifies one time-stamp token and says when it was made and on
