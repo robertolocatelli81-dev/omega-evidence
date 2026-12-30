@@ -636,6 +636,12 @@ from the record is never trust. `--untrusted` gives certificates to build a path
     list without the certificate that issued the signer's, and refuses some valid lists by the order of the certificates.
     Now both forms have one answer, whatever the order: every issuer that is not an anchor is named, and every
     certificate named is on the path.
+- **Base64 has one spelling** (RFC 4648 section 3.5). A DSSE payload, signature or key whose unused bits are not zero is refused, in
+  either alphabet; before, the same bytes had more than one text. With a post-quantum co-signature that is required and
+  spelled so, on a host without a backend, the Python verifier said that the check was not run where those in Node, Java and Go found the
+  pack malformed; now the four agree. An encoder that follows the RFC is not affected.
+- **A file of trust anchors is read only if it is a regular file, up to 64 MiB**, by the reader the verifiers already use for their
+  input: a FIFO given to the library as anchors blocked it for ever.
 - **The common core** is omega-nucleo-comune 0.11.0 (commit 22a86ad); the CI checks it against the signed tag.
 
 ### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
@@ -2106,6 +2112,7 @@ python3 tests/test_toolkit.py                       # unit + end-to-end, incl. N
 python3 tests/test_receipt_exit74.py                # a receipt not written whole is exit 74 in the four CLIs (real processes)
 python3 tests/test_tsa_signer_key_id_20261117.py    # RFC 3161: a signer named by subjectKeyIdentifier (local TSA built with openssl)
 python3 tests/test_tsa_rule10_20261229.py          # 0.19.0: genTime out of form, critical extension, certificates named (local TSA; fails on 0.18.0)
+python3 tests/test_one_spelling_20261230.py        # 0.19.0: base64 has one spelling; a FIFO as trust anchors (fails on 0.18.0)
 python3 tests/test_sdjwt_es256_typ_20261117.py      # SD-JWT VC: ES256 bound to P-256 and typ dc+sd-jwt (needs cryptography)
 python3 tests/test_sdjwt_kb_20261117.py             # SD-JWT+KB: Key Binding JWT, RFC 9901 §7.3 (needs cryptography)
 python3 tests/test_nist_acvp_vectors_20261117.py    # ML-DSA-65 vectors: every NIST case against NIST's verdict, closed reader

@@ -347,17 +347,6 @@ def _check_timestamp(path: str, layers: List, pack_bytes: Optional[bytes] = None
     return st
 
 
-def _b64_strict(v: Any) -> bool:
-    """Strict base64: no whitespace, no alternative alphabet, correct padding. Needs no cryptographic backend."""
-    if not isinstance(v, str) or not v:
-        return False
-    try:
-        base64.b64decode(v, validate=True)
-    except Exception:  # noqa: BLE001
-        return False
-    return True
-
-
 def _check_pq_cosignature(side: dict, digest: str, layers: List, expected_pq: Optional[str] = None,
                           require_pq: bool = False) -> Optional[bool]:
     """Report a post-quantum co-signature (hybrid pack) with PINNED semantics (0.7.0, the cryptovalid 0.13.0 rules):
@@ -388,7 +377,7 @@ def _check_pq_cosignature(side: dict, digest: str, layers: List, expected_pq: Op
     # FORM BEFORE CAPABILITY (24/09/2026): whether the co-signature is well-formed base64 is visible WITHOUT any
     # backend, so it must be judged before the backend is probed. Probing first handed a real defect of the artifact
     # to the absence side on hosts with no backend, while a capable host called the same bytes a FAIL.
-    if required and palg in KNOWN_PQ_ALGS and not (_b64_strict(pk) and _b64_strict(side.get("pq_signature_b64", ""))):
+    if required and palg in KNOWN_PQ_ALGS and not (_b64_canon(pk) and _b64_canon(side.get("pq_signature_b64", ""))):
         # Only for a REQUIRED layer of a KNOWN algorithm, whose encoding is defined: an optional layer keeps its SKIP
         # contract, and a registered third-party backend may use an encoding of its own. Same scope as the Node, Java
         # and Go verifiers, which apply their strict base64 inside the ml-dsa-65 branch.

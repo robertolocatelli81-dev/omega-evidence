@@ -261,10 +261,9 @@ def renewal_calendar(record: Dict[str, Any], year: Optional[int] = None) -> Dict
     forecast; the certificates of the chain that the token does not carry (the trust anchor's) are not read. The answer
     says `token_verified: False` in every branch: a token that only NAMES a post-quantum algorithm is "acceptable" here,
     so the answer is to be used on a record that verify_evidence_record has accepted."""
-    import base64
-    import binascii
     from . import _tsa_keyid
     from ._nucleo.registry import ACCEPTABLE, DEFAULT, DEPRECATED, DISALLOWED, RegistryRefused
+    from .verifier import _b64_canon
     if year is None:
         year = datetime.now(timezone.utc).year
     DEFAULT.signature_status("ML-DSA-65", year)              # a year the registry does not take is refused here (ValueError)
@@ -281,10 +280,7 @@ def renewal_calendar(record: Dict[str, Any], year: Optional[int] = None) -> Dict
     tok = ts.get("tsr_b64")
     algs = None
     if ts.get("time_source") == "rfc3161" and isinstance(tok, str) and tok:
-        try:
-            algs = _tsa_keyid.signature_algorithms(base64.b64decode(tok, validate=True))
-        except (binascii.Error, ValueError):
-            algs = None
+        algs = _tsa_keyid.signature_algorithms(_b64_canon(tok) or b"")
     if algs is None:
         out.update(status="no_trusted_time", reason="the last archive timestamp has no RFC 3161 token that is read here: "
                    "an asserted time proves nothing, at any year")

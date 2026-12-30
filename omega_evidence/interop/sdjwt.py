@@ -56,7 +56,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from .._tsa_keyid import LOOSE, admitted, anchors_above, day_of, key_problem, left_out, nearby
-from ..ledger import loads_bounded
+from ..ledger import loads_bounded, read_input
 from ..signing import Identity, verify_signature
 from ..timestamp import CheckNotRun, _not_run, _openssl_exe, _run_openssl, openssl_folder
 
@@ -336,9 +336,8 @@ def verify(sdjwt: str, issuer_public_key_b64: Any = None, now: Optional[float] =
         raise ValueError("one of issuer_public_key_b64 and x5c_trust_anchors")
     if x5c_trust_anchors is not None:
         x5c_trust_anchors = os.fspath(x5c_trust_anchors)
-        with open(x5c_trust_anchors, "rb") as f:      # the caller's file: not readable is an error here, not a verdict
-            if b"-----BEGIN " not in f.read():
-                raise ValueError("x5c_trust_anchors: no PEM certificate in the file")
+        if b"-----BEGIN " not in read_input(x5c_trust_anchors):   # the caller's file: not readable is an error here, not a verdict
+            raise ValueError("x5c_trust_anchors: no PEM certificate in the file")
     kb = {"required": require_key_binding, "aud": expected_aud, "nonce": expected_nonce,
           "max_age": kb_max_age, "skew": kb_clock_skew}
     try:

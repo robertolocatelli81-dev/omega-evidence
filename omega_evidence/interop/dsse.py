@@ -80,7 +80,10 @@ def _unb64(s: str) -> bytes:
     excess padding on Python 3.9/3.11 but not on 3.13 (NEMESIS V2 P2, 01/10/2026). Raises ValueError otherwise."""
     if not isinstance(s, str) or len(s) % 4 or not (_STD.fullmatch(s) or _URL.fullmatch(s)):
         raise ValueError("not base64 (one alphabet, padding only at the end, length a multiple of 4)")
-    return base64.b64decode(s.encode("ascii"), altchars=b"-_" if ("-" in s or "_" in s) else None, validate=True)
+    raw = base64.b64decode(s.encode("ascii"), altchars=b"-_" if ("-" in s or "_" in s) else None, validate=True)
+    if base64.b64encode(raw).decode("ascii") != s.replace("-", "+").replace("_", "/"):   # 0.19.0, RFC 4648 §3.5
+        raise ValueError("not base64 (the unused bits of the last character are not zero)")
+    return raw
 
 
 def _no_constant(c):

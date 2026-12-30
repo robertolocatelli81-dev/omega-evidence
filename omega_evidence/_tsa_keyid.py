@@ -49,6 +49,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
 from ._nucleo import openssl as _nucleo_openssl
+from .ledger import read_input
 
 OID_SIGNED_DATA = "1.2.840.113549.1.7.2"
 OID_TSTINFO = "1.2.840.113549.1.9.16.1.4"
@@ -194,8 +195,7 @@ def admitted(exe: str, path: str, day: str, out: str, timeout: int, run: Callabl
              ) -> Tuple[Optional[str], List[str]]:
     """(the file to give openssl for the certificates of the PEM file `path`, the reasons of those left out). `path` itself
     when every key is admitted on `day`; else `out`, written with the others; None when nothing can be given so"""
-    with open(path, "rb") as f:
-        pem = f.read()
+    pem = read_input(path)
     if not _nucleo_openssl.admitted_certificates(pem, at=day)[1]:
         return path, []
     # the certificates are those openssl reads in the file, and none when it cannot load one of its blocks: the core reads no
@@ -244,8 +244,7 @@ def nearby(exe: str, path: str, below: List[bytes], untrusted_pem: bytes, out: s
     with the name of its issuer, and so on up. To judge an RSA modulus of 4096 bits takes tenths of a second, a system store has
     dozens. `path` itself when it is short, when openssl does not load the whole of it, or when a name is not read; with
     none that a chain can hold, its first ones, for openssl to refuse"""
-    with open(path, "rb") as f:
-        pem = f.read()
+    pem = read_input(path)
     given = pem_ders(untrusted_pem)
     if pem.count(b"-----BEGIN") <= FEW or b"-----BEGIN TRUSTED" in pem or untrusted_pem.count(b"-----BEGIN") != len(given):
         return path
@@ -620,8 +619,7 @@ def anchors_above(exe: str, cert: str, ca_file: str, opts: List[str], tmp: str, 
     authorityKeyIdentifier, or two certificates of one CA, a valid token was refused in one order. No verdict is given here: the caller
     runs its whole check again on this subset, so nothing the caller did not give is trusted."""
     try:
-        with open(ca_file, "rb") as f:
-            pem = f.read()
+        pem = read_input(ca_file)
     except OSError:
         return None   # openssl read it already, and said so
     pems = _pem_blocks(pem)

@@ -57,6 +57,7 @@ from typing import Dict, List, Optional, Tuple
 from . import _crl_fetch, _tsa_keyid
 from ._nucleo import openssl as _nucleo_openssl, rfc3161
 from ._nucleo.files import private_tmpdir
+from .ledger import read_input
 
 
 class CheckNotRun(OSError):
@@ -400,8 +401,7 @@ def _signer_chain(exe: str, tok: str, certs_pem: List[str], ca_file: str, untrus
             f.write(data)
     extra_pem = b""
     if untrusted is not None:
-        with open(untrusted, "rb") as f:
-            extra_pem = f.read()
+        extra_pem = read_input(untrusted)
     day = _tsa_keyid.day_of(None)   # as `verify`: only certificates whose key is admitted (0.18.0)
     ders = [_tsa_keyid._first_pem_der(b.encode("ascii", "replace")) for b in certs_pem + _split_pem_certs(extra_pem.decode("ascii", "replace"))]
     # one call for all of them: the core's bound on the work (RSA_WORK) is one, and what is over it is left out
@@ -577,8 +577,7 @@ def _as_the_core(out: Dict, raw: bytes, ca_file: str, untrusted_pem: bytes, at: 
     refused so far is taken when `rfc3161.token_check` verifies it: `openssl ts -verify` does not read every valid token"""
     if not (out["granted"] and out["imprint_ok"]):
         return out
-    with open(ca_file, "rb") as f:
-        pem = f.read()
+    pem = read_input(ca_file)
     settings = b"-----BEGIN TRUSTED" in pem   # openssl's own trust settings, which the core does not read
     try:
         token = rfc3161.token_of(raw)
@@ -678,8 +677,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     untrusted_pem = b""
     if untrusted is not None:
         try:
-            with open(untrusted, "rb") as f:
-                untrusted_pem = f.read()
+            untrusted_pem = read_input(untrusted)
         except OSError as e:
             return {"verified": False, "note": f"untrusted not readable: {untrusted}",
                     "reason": f"untrusted file not readable: {type(e).__name__}"}
