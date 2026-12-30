@@ -615,7 +615,7 @@ def _as_the_core(out: Dict, raw: bytes, ca_file: str, untrusted_pem: bytes, at: 
 
 _CORE_WHY = {"not_read": "a member of the token is not in the form of RFC 3161",
              "gen_time": "genTime is not in the form of RFC 3161 section 2.4.2 (YYYYMMDDhhmmss[.s...]Z)",
-             "critical_extension": "the token has a critical extension that is not known",
+             "critical_extension": "the token has a critical extension",
              "named_certificate": "the certificates the token names are not its signer and the path up from it"}
 
 
@@ -654,7 +654,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     `at_gen_time`: genTime is the token's own word. RSA below 3000 bits and SHA-224 are admitted before 2029-01-01, RSA of
     1024 bits and secp256k1 are not. openssl is not given the others; `reason` names them when the token is refused.
 
-    0.19.0: a genTime not in the form of RFC 3161 2.4.2, a critical extension that is not known and certificates named that
+    0.19.0: a genTime not in the form of RFC 3161 2.4.2, a critical extension and certificates named that
     are not the path are a refusal (`_as_the_core`)."""
     if at_time is not None and (isinstance(at_time, bool) or not isinstance(at_time, int) or not 0 <= at_time <= 253402300799):
         raise ValueError("at_time must be an int of seconds since the epoch, 0 to 9999-12-31T23:59:59Z, not %r" % (at_time,))

@@ -33,7 +33,6 @@ _GRANTED = b"\x30\x03\x02\x01\x00"   # PKIStatusInfo: openssl.py reads a TimeSta
 _CONTENT_TYPE, _TST_INFO = "1.2.840.113549.1.9.3", "1.2.840.113549.1.9.16.1.4"
 _ESS, _ESS_V2 = "1.2.840.113549.1.9.16.2.12", "1.2.840.113549.1.9.16.2.47"   # RFC 2634 5.4 (SHA-1), RFC 5035 3
 _ALT_NAME = "2.5.29.17"
-_QC_STATEMENTS = "1.3.6.1.5.5.7.1.3"   # ETSI EN 319 422 V1.1.1, 9.1: in the TSTInfo of a qualified time-stamp; not read here
 MAX_NAMED = 8   # ESSCertIDs after the signer's in one attribute: each one is some runs of openssl
 # openssl's own words for a signature, or a messageDigest, that does not hold; any other failure is a check not made
 _BAD = re.compile(rb":(?:verification failure|content verify error|digest failure|signature failure|bad signature)\b")
@@ -179,17 +178,27 @@ def _signer_problem(token: _Token, signer: bytes) -> Optional[str]:
 
 
 def _form_problem(token: bytes, parts: _Token) -> Optional[str]:
-    """Rule 10, the TSTInfo: genTime in the form of RFC 3161 2.4.2, no critical extension but qcStatements"""
+    """Rule 10, the TSTInfo: genTime in the form of RFC 3161 2.4.2, no critical extension. ValueError for one that is not
+    an Extension of RFC 5280 4.1, and for a policy, serialNumber, ordering or nonce that is not DER; a BOOLEAN FALSE
+    (`critical`, ordering) may be written out, which DER does not do"""
     try:
         _o.token_time(reply_of(token))
     except _o.TokenTimeRefused as e:
         if e.reason != "accuracy":   # not of this rule: token_check asks for it itself
             return e.reason
+    # the members nothing else reads (`cms -verify` takes the TSTInfo as octets): policy, serialNumber, ordering, nonce
+    for tag, v in [parts.tst[1], parts.tst[3], *(f for f in parts.tst[5:] if f[0] in (0x01, 0x02))]:
+        if tag == 0x06:
+            _o._oid(v)
+        elif v not in (b"\0", b"\xff") if tag == 0x01 else not v or len(v) > 1 and (v[0], v[1] >> 7) in ((0, 0), (255, 1)):
+            raise ValueError("not DER")
     for field in parts.tst[5:]:
         for extension in _o._inside(field, 0xA1) if field[0] == 0xA1 else []:
-            kind, *critical, _ = _o._inside(extension, 0x30)
-            if kind[0] != 0x06 or len(critical) > 1 or (critical not in ([], [(0x01, b"\0")])
-                                                        and _o._oid(kind[1]) != _QC_STATEMENTS):
+            kind, *critical, value = _o._inside(extension, 0x30)
+            if kind[0] != 0x06 or value[0] != 0x04 or critical not in ([], [(0x01, b"\0")], [(0x01, b"\xff")]):
+                raise ValueError("not an Extension")
+            _o._oid(kind[1])
+            if critical == [(0x01, b"\xff")]:
                 return "critical_extension"
     return None
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Roberto Locatelli — Apache-2.0
 """0.19.0: what a good signature and a good path do not say of a time-stamp token, rule 10 of the common core
-(omega-nucleo-comune, README): the form of genTime, a critical extension that is not known, the certificates the token
+(omega-nucleo-comune, README): the form of genTime, a critical extension, the certificates the token
 names. Tokens signed here with the key of a test TSA by `openssl dgst`, in both forms of `sid`; every fault alone and with
 each of the others."""
 import base64
@@ -33,8 +33,8 @@ def oid(hexed):
     return tlv(0x06, bytes.fromhex(hexed))
 
 
-def extension(kind, critical=True):
-    return tlv(0xA1, tlv(0x30, oid(kind) + (b"\x01\x01\xff" if critical else b"") + tlv(0x04, b"\x05\x00")))
+def extension(kind, critical=b"\x01\x01\xff"):
+    return tlv(0xA1, tlv(0x30, oid(kind) + critical + tlv(0x04, b"\x05\x00")))
 
 
 @unittest.skipUnless(EXE, "openssl not on PATH")
@@ -98,9 +98,18 @@ class Rule10(unittest.TestCase):
     QC = "2b06010505070103"   # qcStatements, ETSI EN 319 422 9.1
 
     def test_good_tokens(self):
-        for token in ({}, {"when": self.now[:-1] + b".5Z"}, {"ext": extension("2a0305", False)}, {"ext": extension(self.QC)}):
-            with self.subTest(sorted(token)):
+        for token in ({}, {"when": self.now[:-1] + b".5Z"}, {"ext": extension("2a0305", b"")}, {"ext": extension(self.QC, b"")},
+                      {"ext": extension("2a0305", b"\x01\x01\x00")}, {"ext": extension(self.QC, b"\x01\x01\x00")},
+                      {"ext": b"\x01\x01\xff\x02\x02\x00\x80"}):   # ordering and nonce
+            with self.subTest(token):
                 self.assertIs(self.ask(**token)[0], True)
+
+    def test_a_member_out_of_form_or_critical(self):
+        for ext in [extension(kind, critical) for kind in ("2a0305", self.QC) for critical in (
+                b"\x01\x01\xff", b"\x01\x01\x01", b"\x01\x00", b"\x01\x02\xff\xff", b"\x02\x01\xff", b"\x01\x01\x00" * 2)] + [
+                b"\x01\x01\x01", b"\x01\x00", b"\x02\x00", b"\x02\x02\x00\x01", b"\x02\x02\xff\xff"]:   # ordering, nonce
+            with self.subTest(ext):
+                self.assertIs(self.ask(ext=ext)[0], False)
 
     def test_each_form_of_the_time(self):
         n = self.now
@@ -133,7 +142,7 @@ class Rule10(unittest.TestCase):
                     ok, why = self.ask(**{k: v for f in some for k, v in faults[f].items()})
                     self.assertIs(ok, False)
                     if some == ("critical extension",):
-                        self.assertEqual(set(why), {"the token has a critical extension that is not known"})
+                        self.assertEqual(set(why), {"the token has a critical extension"})
 
     def test_the_core_judges_at_the_instant_asked(self):
         """a token refused at `at_time`, when its certificates have ended, is not taken for what it is today"""

@@ -628,15 +628,15 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   - *genTime not in the form of RFC 3161 section 2.4.2* (no seconds, no `Z`, an offset, a comma, a month 13): 0.18.0 took it,
     in 36 of 40 malformed tokens, when the chain was checked now or at `at_time`; with `at_gen_time=True` it refused all 40.
     OpenSSL 4.1.1 refuses some of these forms itself when the signer is named by issuer and serial number. Now refused.
-  - *A critical extension that is not known*: 0.18.0 took it, as `openssl ts -verify` does. Now refused, but for qcStatements
-    (ETSI EN 319 422); no RFC asks this of a token, it is a choice of the common core.
+  - *A critical extension*: 0.18.0 took it, as `openssl ts -verify` does. Now refused, qcStatements (ETSI EN 319 422) too; no
+    RFC asks this of a token, it is a choice of the common core.
+  - *A policy, serialNumber, ordering or nonce that is not DER*: now refused in both forms of `sid`.
   - *The certificates named after the signer's.* With the signer named by its key identifier 0.18.0 refused every token that
     names more than one, valid ones too; with issuer and serial number it answered as `openssl ts -verify`, which takes a
     list without the certificate that issued the signer's, and refuses some valid lists by the order of the certificates.
     Now both forms have one answer, whatever the order: every issuer that is not an anchor is named, and every
     certificate named is on the path.
-  Of 1466 different real and test tokens in the author's folders none is refused for its genTime or for an extension.
-- **The common core** is omega-nucleo-comune 0.11.0 (commit 54c9b0f); the CI checks it against the signed tag.
+- **The common core** is omega-nucleo-comune 0.11.0 (commit 22a86ad); the CI checks it against the signed tag.
 
 ### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
 
@@ -2105,7 +2105,7 @@ CI on Linux, macOS and Windows, Python 3.9 to 3.14, with and without `cryptograp
 python3 tests/test_toolkit.py                       # unit + end-to-end, incl. N threads / N processes appending to one ledger
 python3 tests/test_receipt_exit74.py                # a receipt not written whole is exit 74 in the four CLIs (real processes)
 python3 tests/test_tsa_signer_key_id_20261117.py    # RFC 3161: a signer named by subjectKeyIdentifier (local TSA built with openssl)
-python3 tests/test_tsa_rule10_20261229.py          # 0.19.0: genTime out of form, unknown critical extension, certificates named (local TSA; fails on 0.18.0)
+python3 tests/test_tsa_rule10_20261229.py          # 0.19.0: genTime out of form, critical extension, certificates named (local TSA; fails on 0.18.0)
 python3 tests/test_sdjwt_es256_typ_20261117.py      # SD-JWT VC: ES256 bound to P-256 and typ dc+sd-jwt (needs cryptography)
 python3 tests/test_sdjwt_kb_20261117.py             # SD-JWT+KB: Key Binding JWT, RFC 9901 §7.3 (needs cryptography)
 python3 tests/test_nist_acvp_vectors_20261117.py    # ML-DSA-65 vectors: every NIST case against NIST's verdict, closed reader
