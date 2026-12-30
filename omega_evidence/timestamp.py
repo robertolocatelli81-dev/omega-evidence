@@ -674,6 +674,10 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
                                           "verified; supply the TSA roots to verify"}
     if not os.path.exists(ca_file):
         return {"verified": False, "note": f"ca_file not found: {ca_file}", "reason": "ca_file not found"}
+    try:
+        read_input(ca_file)
+    except OSError as e:   # a FIFO, a directory, more than 64 MiB: the caller's file, not the token
+        return {"verified": False, "note": f"ca_file not readable: {ca_file}", "reason": f"ca_file not readable: {type(e).__name__}"}
     untrusted_pem = b""
     if untrusted is not None:
         try:

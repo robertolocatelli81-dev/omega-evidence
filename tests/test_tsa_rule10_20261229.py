@@ -155,6 +155,24 @@ class Rule10(unittest.TestCase):
                        for days in (0, 30)]
                 self.assertEqual(got, [True, False])
 
+    def test_anchors_with_the_trust_settings_of_openssl(self):
+        """a file of `TRUSTED CERTIFICATE`: a token openssl takes is judged by rule 10 with the anchors openssl loads; the core does
+        not read such a file, so it is not asked to take a token refused so far: with the signer named by its key identifier, more
+        than one certificate named is still refused, a valid list too"""
+        with open(self.p("trusted.pem"), "wb") as f:
+            f.write(self.run_("x509", "-in", self.p("root.crt"), "-trustout", "-addtrust", "timeStamping"))
+        with open(self.p("trusted.pem"), "rb") as f:
+            self.assertIn(b"-----BEGIN TRUSTED CERTIFICATE-----", f.read())
+
+        def ask(key_id, **token):
+            return T.verify(base64.b64encode(self.token(key_id=key_id, **token)).decode(), DIGEST.hex(), ca_file=self.p("trusted.pem"))["verified"]
+        valid = {"names": ("tsa", "sub", "root"), "certs": ("tsa", "sub", "root")}
+        self.assertEqual([ask(False), ask(True), ask(False, **valid), ask(True, **valid)], [True, True, True, False])
+        for key_id in (False, True):
+            self.assertIs(ask(key_id, when=self.now[:-3] + b"Z"), False)
+            self.assertIs(ask(key_id, ext=extension("2a0305")), False)
+            self.assertIs(ask(key_id, names=("tsa", "sub", "stranger")), False)
+
     def test_a_core_without_an_answer_is_a_check_not_run(self):
         """for a token refused so far the core is asked: no answer from it is not a refusal"""
         with open(self.p("roots.pem"), "wb") as f:

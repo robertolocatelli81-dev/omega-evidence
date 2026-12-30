@@ -559,7 +559,7 @@ very function registered) the layer is reported present-but-unverifiable (never 
 
 An evidence record proves that a file, or a group of files, existed at a time, and keeps proving it after the certificate of
 the time-stamping authority expires or a hash ages, because it can be renewed (RFC 4998, August 2007, Proposed Standard, with
-its errata; not updated or obsoleted on 2026-12-29).
+its errata; not updated or obsoleted on 2026-12-30).
 
 ```bash
 omega-evidence-record create report.ers report.pdf --tsa https://tsa.example/      # a new record (sha256; --hash NAME)
@@ -602,10 +602,10 @@ from the record is never trust. `--untrusted` gives certificates to build a path
 
 ## Release notes
 
-### 0.19.0 — evidence records of RFC 4998 (29 December 2026)
+### 0.19.0 — evidence records of RFC 4998 (30 December 2026)
 
 - **New: `omega-evidence-record`** and `omega_evidence/evidence_record.py`, the section above. `preservation.py`, whose
-  records are a JSON form of this toolkit, is unchanged.
+  records are a JSON form of this toolkit, is unchanged but for how `renewal_calendar` reads base64 (below).
 - **Measured on 2026-12-29 on the 28 records (`.er`, `.ers`) in the tests of EU DSS**, the signature library of the European
   Commission (LGPL-2.1; commit 83af6c8, downloaded by commit and SHA-256, not kept here). 0.18.0 read none of them. 0.19.0
   reads 27; the other, `BIN-1_ER_malformed`, is not an EvidenceRecord. With the certificates each record carries taken as
@@ -625,9 +625,11 @@ from the record is never trust. `--untrusted` gives certificates to build a path
 - **`timestamp.verify`: what a good signature and a good path do not say of a token** (rule 10 of the common core, with its
   sources; `omega-evidence-record` asks the same). Measured on 0.18.0 with OpenSSL 3.0.22 on tokens signed by a test
   authority that the caller trusts: nobody without the key of such an authority could make one.
-  - *genTime not in the form of RFC 3161 section 2.4.2* (no seconds, no `Z`, an offset, a comma, a month 13): 0.18.0 took it,
-    in 36 of 40 malformed tokens, when the chain was checked now or at `at_time`; with `at_gen_time=True` it refused all 40.
-    OpenSSL 4.1.1 refuses some of these forms itself when the signer is named by issuer and serial number. Now refused.
+  - *genTime not in the form of RFC 3161 section 2.4.2* (no seconds, no `Z`, an offset, a comma, a month 13): of the 30 malformed
+    tokens of `tests/test_tsa_rule10_20261229.py` (15 forms, the signer named in each of the two ways) 0.18.0 took all 30 when the
+    chain was checked now, and 2 with `at_gen_time=True` (an offset `+0000` and a fraction ending in 0, with the signer named by
+    issuer and serial number). With OpenSSL 4.1.1 it took 25 and the same 2: that openssl refuses five of the forms itself when
+    the signer is named by issuer and serial number. Now all are refused.
   - *A critical extension*: 0.18.0 took it, as `openssl ts -verify` does. Now refused, qcStatements (ETSI EN 319 422) too; no
     RFC asks this of a token, it is a choice of the common core.
   - *A policy, serialNumber, ordering or nonce that is not DER*: now refused in both forms of `sid`.
@@ -635,13 +637,16 @@ from the record is never trust. `--untrusted` gives certificates to build a path
     names more than one, valid ones too; with issuer and serial number it answered as `openssl ts -verify`, which takes a
     list without the certificate that issued the signer's, and refuses some valid lists by the order of the certificates.
     Now both forms have one answer, whatever the order: every issuer that is not an anchor is named, and every
-    certificate named is on the path.
-- **Base64 has one spelling** (RFC 4648 section 3.5). A DSSE payload, signature or key whose unused bits are not zero is refused, in
-  either alphabet; before, the same bytes had more than one text. With a post-quantum co-signature that is required and
-  spelled so, on a host without a backend, the Python verifier said that the check was not run where those in Node, Java and Go found the
-  pack malformed; now the four agree. An encoder that follows the RFC is not affected.
+    certificate named is on the path. Not so with anchors in openssl's `TRUSTED CERTIFICATE` form, which the common core does not
+    read: there a signer named by its key identifier with more than one certificate named is refused, as in 0.18.0.
+- **Base64 has one spelling in three more places** (RFC 4648 section 3.5). `interop.dsse.from_dsse` refuses a payload, signature or key
+  whose unused bits are not zero, in either alphabet; before, the same bytes had more than one text. `preservation.renewal_calendar`
+  reads a token spelled so as no token (`no_trusted_time`), where 0.18.0 gave a year. With a post-quantum co-signature that is required
+  and spelled so, on a host without a backend, the Python verifier said that the check was not run where those in Node, Java and Go gave
+  FAIL; now the four do. An encoder that follows the RFC is not affected. Left as it was: `timestamp.verify` reads the base64 of a
+  token as before, line breaks and other characters included, and the fields of a Sigstore bundle follow proto3 JSON.
 - **A file of trust anchors is read only if it is a regular file, up to 64 MiB**, by the reader the verifiers already use for their
-  input: a FIFO given to the library as anchors blocked it for ever.
+  input: a FIFO given to the library as anchors blocked it for ever. `timestamp.verify` says `ca_file not readable` for one that is not.
 - **The common core** is omega-nucleo-comune 0.11.0 (commit 22a86ad); the CI checks it against the signed tag.
 
 ### 0.18.0 — security: the keys of a certificate path checked by openssl; an Ed25519 log key (27 December 2026)
@@ -2103,7 +2108,7 @@ The figures above are from CPython 3.11.2 only. The test suite (137 tests) was r
 3.11.2 and 3.13.15, each with `cryptography` 50.0.1, all green; the differential oracle over the four pack verifiers
 (Python 3.11.2, Go 1.27.1, JDK 27, Node 22.23) was run the same day on this tree: 0 disagreements over 193 cases, every
 runtime ML-DSA capable. The oracle exercises the pack verifiers, not the AAT module. Since 0.14.1 the whole test suite runs in
-CI on Linux, macOS and Windows, Python 3.9 to 3.14, with and without `cryptography` (since 0.19.0 on macOS 3.9 and 3.14 only). Not measured here: NFS, other hardware.
+CI on Linux, macOS and Windows, Python 3.9 to 3.14, with and without `cryptography` (since 0.19.0 on macOS only 3.9 without it and 3.14 with it on Arm, 3.10 and 3.14 with it on Intel). Not measured here: NFS, other hardware.
 
 ## Tests
 

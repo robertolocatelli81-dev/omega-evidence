@@ -434,8 +434,7 @@ def _x5c_key(x5c: Any, anchors: str, now: float):
             some = anchors_above(exe, first, anchors, opts, d, 15, _run_openssl, write)   # two anchors of one name
             if some is None or not chain(some):
                 raise _Reject(left_out("x5c: no valid chain to a trust anchor given, at this time (RFC 5280 §6)", day, left))
-    with open(given_anchors, "rb") as f:
-        given = re.sub(rb"\s", b"", f.read())
+    given = re.sub(rb"\s", b"", read_input(given_anchors))
     try:
         uris = extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(
             x509.UniformResourceIdentifier)

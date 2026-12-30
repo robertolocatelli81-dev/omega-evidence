@@ -68,6 +68,37 @@ class OneSpelling(unittest.TestCase):
             r = subprocess.run([sys.executable, "-c", code, ROOT, fifo], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr[-600:])
 
+    def test_the_token_of_the_renewal_calendar(self):
+        """the last archive time-stamp is read by the same rule: unused bits that are not zero are no token"""
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import test_renewal_calendar_20261218 as C
+        seen = set()
+        for n in range(1, 9):
+            good = base64.b64encode(C.reply(["1.2.840.113549.1.1.11"], cert_oids=("1.2.840.113549.1.1.11",) * n)).decode()
+            self.assertEqual(C.PR.renewal_calendar(C.record(good), 2026)["status"], "acceptable")
+            for bad in other_spellings(good) if good.endswith("=") else []:
+                seen.add(len(good) - len(good.rstrip("=")))
+                self.assertEqual(C.PR.renewal_calendar(C.record(bad), 2026)["status"], "no_trusted_time", bad[-8:])
+        self.assertEqual(seen, {1, 2})
+
+    def test_anchors_that_are_not_a_regular_file_are_not_the_token_s_fault(self):
+        from omega_evidence import timestamp
+        if not timestamp._openssl_exe():
+            self.skipTest("no openssl: verify answers before it reads the anchors")
+        with tempfile.TemporaryDirectory() as d:
+            names = [d]
+            if hasattr(os, "mkfifo"):
+                names.append(os.path.join(d, "anchors.pem"))
+                os.mkfifo(names[-1])
+            for name in names:
+                code = ("import sys, json; sys.path.insert(0, sys.argv[1])\n"
+                        "from omega_evidence import timestamp\n"
+                        "print(json.dumps(timestamp.verify('AAAA', '0' * 64, ca_file=sys.argv[2])))\n")
+                r = subprocess.run([sys.executable, "-c", code, ROOT, name], capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr[-600:])
+                self.assertIn('"verified": false', r.stdout)
+                self.assertIn('"reason": "ca_file not readable: ', r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
