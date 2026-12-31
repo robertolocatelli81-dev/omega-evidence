@@ -167,7 +167,21 @@ def _constant(name):
     raise JsonRefused("non_json_constant", name)
 
 
+# a backslash-u, itself not escaped, that four of 0-9 A-F a-f do not follow; the second finds in one pass the texts that
+# may hold one (none, for a text without "\\u" before a character that is not a hexadecimal digit): the first is slower
+_ESCAPE_NOT_HEX = re.compile(r"(?<!\\)(?:\\\\)*\\u(?![0-9A-Fa-f]{4})")
+_ESCAPE_MAYBE = re.compile(r"\\u(?![0-9A-Fa-f]{4})")
+
+
+def _ascii_digits(text):
+    """json without its C module, up to Python 3.11 (PyPy 3.10 is one), takes a digit of any script for a digit, and so do
+    int and float: RFC 8259 section 6 has 0-9 only"""
+    if not text.isascii():
+        raise JsonRefused("not_json", "a digit that is not 0-9")
+
+
 def _float(text):
+    _ascii_digits(text)
     v = float(text)
     if v - v != 0:                                 # inf or nan: 1e400 would become inf in silence
         raise JsonRefused("number_not_finite", "%d characters" % len(text))
@@ -175,6 +189,7 @@ def _float(text):
 
 
 def _int(text):
+    _ascii_digits(text)
     digits = len(text) - text.startswith("-")
     if digits > MAX_INT_DIGITS:                    # checked before int(): no quadratic conversion, the same on every Python
         raise JsonRefused("integer_too_long", "%d digits" % digits)
@@ -235,7 +250,15 @@ def json_loads_strict(s, max_depth: int = MAX_JSON_DEPTH):
         refusal = JsonRefused("trailing_data" if e.msg == "Extra data" else "not_json", "%s at %d" % (e.msg, e.pos))
     except RecursionError:                         # only with a max_depth above MAX_JSON_DEPTH
         refusal = JsonRefused("too_deep", "the parser ran out of stack")
+    except JsonRefused:                            # of a hook: it is a ValueError too
+        raise
+    except ValueError:                             # "\u-041" there: int("-041", 16), then chr() of a negative number
+        refusal = JsonRefused("not_json", "an escape \\u without four hexadecimal digits")
     if refusal is not None:
         raise refusal
+    # json without its C module, up to Python 3.11, reads the four characters after \u with int(x, 16): "\u+041", "\u 041",
+    # "\u0_41" and "\u" with digits of another script were "A" there, and not JSON elsewhere (RFC 8259 section 7: 4HEXDIG)
+    if _ESCAPE_MAYBE.search(s) and _ESCAPE_NOT_HEX.search(s):
+        raise JsonRefused("not_json", "an escape \\u without four hexadecimal digits")
     _bad_strings(value)
     return value

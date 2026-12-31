@@ -2,7 +2,7 @@
   "files": {
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "NOTICE": "b6ec78329818a405593cc18a762fe421712c242e2261e0876c4d6a380277638f",
-    "__init__.py": "d0f2920724c3374ac3265f83afb376cb0761c4b813af3fbb5d609f24f86d10b6",
+    "__init__.py": "5425c730866c9dfc475fba585e112ac99d54df627c4ac5ae3158940853a32b89",
     "bell_beacon.py": "c4394a8927e12c19e86ce38f2544ac050364f3ce1b65bbf9bb5d97f082067b32",
     "canonical.py": "54e4e48081575a4f15b394bc4347ef96702c088ae14b861aaefa3109be6aff91",
     "ed25519_order.py": "300307edff1d069096a5645183819b7a4821bea32b0b3b04adb2cecb21205235",
@@ -10,7 +10,7 @@
     "evidence_record.py": "5ae3984f44d1f7868a005019e0169c9db0cea645c1ee4136f4aeb04b486bc7ba",
     "files.py": "36069fcddc6f372eb94dd6de4ae401b892f533c158fd02e7f37c73489bcdd5b8",
     "isolation.py": "6ddf24a4c95e7417e8e51a008e996c7c941b6a06743cdc07f38e237e40552e62",
-    "jsonio.py": "b9162ddd9a719d77ec6092ad4629cc9eff8b5ebd777c8a50cccedf3504ee3a9a",
+    "jsonio.py": "5017229789b5d4d0e73a590f2db26f949b96aa8f16749d86488111735f667b4f",
     "longterm.py": "e235e8e914b5d943a12091db75bb40f988435e7db68ff7d0d7aedb56392953fe",
     "mldsa.py": "89d5e442e4fc1b2f90ba550ba0d566dd1f0a4c946401757dab4bb48026f6bf97",
     "openssl.py": "f183cddd4046f56088309c1231fae26c92a676c596b1048a806f83affdb648fe",
@@ -19,6 +19,6 @@
     "rfc3161.py": "2763a8fee68bbed6d01f7a473f4a77c8d86fbc78b6498727ac510b49836ee420"
   },
   "format": "omega-nucleo-manifest/1",
-  "nucleo_commit": "22a86adf84eef32e36aa0783f6d9dd6cd6a0a8ae",
-  "nucleo_version": "0.11.0"
+  "nucleo_commit": "0eb237f751190043a89dba2cbbcf34970865ed8c",
+  "nucleo_version": "0.11.1"
 }
