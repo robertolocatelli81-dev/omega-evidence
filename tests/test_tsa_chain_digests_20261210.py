@@ -216,6 +216,41 @@ class ChainDigestsAndOrder(unittest.TestCase):
                            capture_output=True)
         self.assertEqual(r.returncode, 1)                    # the same words inside another text are an answer
 
+    TO_INSTALL = (": install OpenSSL 3.0 or later and put its folder first on PATH (macOS, whose own openssl is LibreSSL: `brew install "
+                  "openssl@3`, then the folder bin of `brew --prefix openssl@3`)")
+
+    def test_the_openssl_there_is_and_what_to_install(self):
+        """0.20.0: a check not made for an openssl that is not OpenSSL 3 says which one it found, without its path"""
+        real, lab = subprocess.run, K.Lab(self.d, "lab")
+        b64 = base64.b64encode(lab.tsr()).decode()
+        for says, found in (("LibreSSL 3.3.6\n", "LibreSSL 3.3.6"), ("LibreSSL 4.4.1\r\n", "LibreSSL 4.4.1"),
+                            ("OpenSSL 1.1.1w  11 Sep 2023\n", "OpenSSL 1.1.1w"), ("OpenSSL 2.9.9\n", "OpenSSL 2.9.9"),
+                            ("OpenSSL 3.0.22 25 Aug 2026\n", None), ("OpenSSL 10.0.0 1 Jan 2040\n", None), ("", None), ("BoringSSL\n", None),
+                            ("x LibreSSL 3.3.6\n", None), (OSError(12, "x"), None), (subprocess.TimeoutExpired("openssl", 5), None)):
+            def run(argv, *a, **k):
+                if argv[1:] == ["version"]:
+                    if isinstance(says, Exception):
+                        raise says
+                    return subprocess.CompletedProcess(argv, 0, stdout=says.encode(), stderr=b"")
+                if "-auth_level" in argv:
+                    err = "unknown option '-auth_level'\n"
+                    return subprocess.CompletedProcess(argv, 1, stdout="", stderr=err if k.get("text") else err.encode())
+                return real(argv, *a, **k)
+            with self.subTest(says), mock.patch.object(T.subprocess, "run", run), self.assertRaises(T.CheckNotRun) as c:
+                T.verify(b64, K.DIGEST, ca_file=lab.j("ca.crt"))
+            self.assertEqual(str(c.exception), "openssl gave no verdict here: OSError: this openssl does not know an option of `ts` (OpenSSL 3.0 "
+                             "or later is needed)" + ("; the openssl on PATH is " + found + self.TO_INSTALL if found else ""))
+            if found:   # whole, where a text of an exception is cut
+                with mock.patch.object(T.subprocess, "run", run):
+                    m = T.extract_validation_material(b64, fetch_crl=True, ca_file=lab.j("ca.crt"), expected_digest_hex=K.DIGEST)
+                self.assertIs(m["token_verified"], None)
+                self.assertIn(found + self.TO_INSTALL, m["crl_fetch"]["reason"])
+                with mock.patch.object(T, "_signer_chain", side_effect=T.CheckNotRun("x" * 110 + found + self.TO_INSTALL)):   # the other place
+                    m = T.extract_validation_material(b64, fetch_crl=True, ca_file=lab.j("ca.crt"), expected_digest_hex=K.DIGEST)
+                self.assertIs(m["token_verified"], True)
+                self.assertIn(found + self.TO_INSTALL, m["crl_fetch"]["reason"])
+        self.assertEqual(T.openssl_missing(None), "there is no openssl on PATH" + self.TO_INSTALL)
+
 
 if __name__ == "__main__":
     unittest.main()

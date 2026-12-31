@@ -132,8 +132,25 @@ def _run_openssl(cmd, **kw):
         raise _not_run("cannot run openssl here", OSError(f"it ended by a crash ({r.returncode})"))
     why = _no_verdict(cmd[1:], r.returncode, r.stdout, r.stderr)   # 0.16.0
     if why is not None:
-        raise _not_run("openssl gave no verdict here", OSError(why))
+        raise _not_run("openssl gave no verdict here", OSError("; ".join(filter(None, (why, openssl_missing(cmd[0]))))))
     return r
+
+
+def openssl_missing(exe: Optional[str]) -> Optional[str]:
+    """0.20.0: what to install when the openssl `exe` (None: there is none) is not one these checks can use; None when it is, or
+    does not say its version. The path is not named: a receipt can carry this text"""
+    found = "there is no openssl on PATH"
+    if exe is not None:
+        try:
+            out = subprocess.run([exe, "version"], capture_output=True, timeout=5).stdout or b""  # nosec B603 - fixed args, no shell
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        m = re.match(rb"(OpenSSL|LibreSSL) ([0-9]{1,3})\.[0-9a-z.]{1,20}", out)
+        if m is None or m.group(1) == b"OpenSSL" and int(m.group(2)) >= 3:
+            return None
+        found = "the openssl on PATH is " + m.group().decode("ascii")
+    return (found + ": install OpenSSL 3.0 or later and put its folder first on PATH (macOS, whose own openssl is LibreSSL: "
+            "`brew install openssl@3`, then the folder bin of `brew --prefix openssl@3`)")
 
 
 # the first words on stderr of a usage error (a token's own text can only come later), after a warning of LibreSSL or of the loader
@@ -160,6 +177,8 @@ def _no_verdict(args: List[str], rc: int, out, err) -> Optional[str]:
         answered = re.search(rb": OK$", out, re.M)
     elif rc == 0 and args[0] == "cms" and "-verify" in args:
         answered = b"erification successful" in err
+    elif rc != 0 and args[0] == "cms" and "-cmsout" in args:   # 0.20.0: a file it cannot open is exit 2 as well
+        answered = b"Error reading" in err
     else:
         return None
     return None if answered else f"`{args[0]}` ended (exit {rc}) without saying so"
@@ -355,7 +374,7 @@ def extract_validation_material(tsr_b64: str, fetch_crl: bool = False, timeout: 
                 verified = v.get("verified")
                 why = "" if verified is True else str(v.get("reason") or v.get("note") or "not verified")[:160]
             except (CheckNotRun, ValueError) as e:
-                why = f"the check could not be run: {str(e)[:120]}"
+                why = f"the check could not be run: {str(e)[:500]}"
         material["token_verified"] = verified if isinstance(verified, bool) else None
         if verified is not True:
             material["note"] = _UNVERIFIED_NOTE
@@ -368,7 +387,7 @@ def extract_validation_material(tsr_b64: str, fetch_crl: bool = False, timeout: 
                 try:
                     chain, why = _signer_chain(exe, tok, certs, ca_file, untrusted, d, timeout)
                 except CheckNotRun as e:
-                    chain, why = None, f"the check could not be run: {str(e)[:120]}"
+                    chain, why = None, f"the check could not be run: {str(e)[:500]}"
                 if chain is None:
                     material["crl_fetch"]["reason"] = why + ": no URL is asked"
                 else:
@@ -570,13 +589,15 @@ def _gen_time_of_der(tst) -> Optional[int]:
         return None
 
 
-def _as_the_core(out: Dict, raw: bytes, ca_file: str, untrusted_pem: bytes, at: Optional[int], exe: str, d: str, timeout: int,
-                 write) -> Dict:
+def _as_the_core(out: Dict, raw: bytes, received: bytes, ca_file: str, untrusted_pem: bytes, at: Optional[int], exe: str, d: str,
+                 timeout: int, write) -> Dict:
     """0.19.0: rules 9 and 10 of the common core, on a granted reply over the expected digest. A token taken so far is refused
     for what a good signature and a good path do not say (`rfc3161.token_problem`, asked with the paths found here); one
-    refused so far is taken when `rfc3161.token_check` verifies it: `openssl ts -verify` does not read every valid token"""
+    refused so far is taken when `rfc3161.token_check` verifies it: `openssl ts -verify` does not read every valid token.
+    0.20.0: `raw` holds only the certificates whose key is admitted, `received` is the reply as the caller gave it, and nothing is
+    taken unless openssl reads its token whole: a certificate left out was otherwise read by nobody, malformed or not"""
     if not (out["granted"] and out["imprint_ok"]):
-        return out
+        return _read_whole(out, received, exe, d, timeout, write)
     pem = read_input(ca_file)
     settings = b"-----BEGIN TRUSTED" in pem   # openssl's own trust settings, which the core does not read
     try:
@@ -609,10 +630,25 @@ def _as_the_core(out: Dict, raw: bytes, ca_file: str, untrusted_pem: bytes, at: 
     except (ValueError, IndexError):
         if out["crypto_verified"]:
             out.update(verified=False, crypto_verified=False, reason=_CORE_WHY["not_read"])
+    return _read_whole(out, received, exe, d, timeout, write)
+
+
+def _read_whole(out: Dict, received: bytes, exe: str, d: str, timeout: int, write) -> Dict:
+    """0.20.0: the signature and the path of a token are not taken (`crypto_verified`) unless openssl reads the token as received,
+    whole; also when the imprint is not the one asked. A reply that is not granted holds no token to read (RFC 3161 2.4.2)"""
+    if out["crypto_verified"] and out["granted"]:
+        whole = os.path.join(d, "whole.der")
+        write(whole, rfc3161.token_of(received))
+        # cms, not ts: ts does not read the other choices that RFC 5652 10.2.2 allows there
+        if _run_openssl([exe, "cms", "-cmsout", "-noout", "-inform", "DER", "-in", whole], capture_output=True,
+                        timeout=timeout).returncode != 0:
+            out.update(verified=False, crypto_verified=False, reason=_CORE_WHY["certificates"])
     return out
 
 
-_CORE_WHY = {"not_read": "a member of the token is not in the form of RFC 3161",
+_CORE_WHY = {"certificates": "a certificate the token carries is malformed; the check does not need it and the signature of the TSA "
+                             "does not cover it",
+             "not_read": "a member of the token is not in the form of RFC 3161",
              "gen_time": "genTime is not in the form of RFC 3161 section 2.4.2 (YYYYMMDDhhmmss[.s...]Z)",
              "critical_extension": "the token has a critical extension",
              "named_certificate": "the certificates the token names are not its signer and the path up from it"}
@@ -654,7 +690,10 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     1024 bits and secp256k1 are not. openssl is not given the others; `reason` names them when the token is refused.
 
     0.19.0: a genTime not in the form of RFC 3161 2.4.2, a critical extension and certificates named that
-    are not the path are a refusal (`_as_the_core`)."""
+    are not the path are a refusal (`_as_the_core`).
+
+    0.20.0: a token that openssl does not read whole is a refusal, also when the malformed part is a certificate the check does
+    not need. A well-formed certificate more than needed, whatever its key, is not (RFC 5652 5.1, RFC 3161 2.4.1)."""
     if at_time is not None and (isinstance(at_time, bool) or not isinstance(at_time, int) or not 0 <= at_time <= 253402300799):
         raise ValueError("at_time must be an int of seconds since the epoch, 0 to 9999-12-31T23:59:59Z, not %r" % (at_time,))
     if not isinstance(at_gen_time, bool):
@@ -691,7 +730,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
     d = _openssl_tmpdir()
     try:
         tsr = os.path.join(d, "t.tsr")
-        raw = base64.b64decode(tsr_b64)   # a token that is not base64 is the input's fault: verified False, as before
+        raw = received = base64.b64decode(tsr_b64)   # a token that is not base64 is the input's fault: verified False, as before
 
         def _write(path, data):
             try:
@@ -726,7 +765,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
         facts = _tsa_keyid.read_reply(raw)
         when = at_time
         if at_gen_time:
-            when = _gen_time_of_der(facts["tst_info"]) if facts is not None else gen_time_of(tsr_b64, timeout)
+            when = _gen_time_of_der(facts["tst_info"]) if facts is not None else gen_time_of(base64.b64encode(raw).decode(), timeout)
             if when is None or not 0 <= when <= 253402300799:
                 return {"verified": False, "crypto_verified": False, "validation_time": policy,
                         "reason": "at_gen_time: the token's genTime could not be read"}
@@ -747,7 +786,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
                 out["reason"] = "the TSA did not grant the request"
             elif not imprint_ok:
                 out["reason"] = "message imprint differs from the expected digest"
-            return _as_the_core(out, raw, ca_file, untrusted_pem, when, exe, d, timeout, _write)
+            return _as_the_core(out, raw, received, ca_file, untrusted_pem, when, exe, d, timeout, _write)
         at = [] if when is None else ["-attime", str(when)]
         opts: List[str] = []
         if untrusted is not None:
@@ -803,7 +842,7 @@ def verify(tsr_b64: str, expected_digest_hex: str, timeout: int = 15,
             out["reason"] = _tsa_keyid.left_out(out["reason"], day, left)
         elif not imprint_ok:
             out["reason"] = "message imprint differs from the expected digest"
-        return _as_the_core(out, raw, ca_file, untrusted_pem, when, exe, d, timeout, _write)
+        return _as_the_core(out, raw, received, ca_file, untrusted_pem, when, exe, d, timeout, _write)
     except CheckNotRun:
         raise
     except Exception as e:  # noqa: BLE001

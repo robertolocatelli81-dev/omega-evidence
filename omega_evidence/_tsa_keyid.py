@@ -339,7 +339,7 @@ def read_reply(tsr: bytes) -> Optional[Dict]:
         status = _items(kids[0][1], "PKIStatusInfo")
         if not status or status[0][0] != 0x02:
             return None
-        granted = _uint(status[0][1], "PKIStatus") in (0, 1)
+        granted = status_granted(tsr)   # 0.20.0: as for a signer named by issuerAndSerialNumber, not the first member alone
         if len(kids) != 2 or kids[1][0] != 0x30:
             return None
         tok = _tlv(0x30, kids[1][1])

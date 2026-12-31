@@ -98,6 +98,8 @@ def verify(record: bytes, files: Sequence[str], ca_file: Optional[str] = None, u
 
     def named(rows):
         return [dict(zip(("reason", "where", "detail"), r)) for r in rows]
+    not_run = any(s["token"] and s["token"][1] == "not_run" for s in got["stamps"])
+    what = timestamp.openssl_missing(timestamp._openssl_exe()) if not_run else None
     return {"type": "rfc4998-evidence-record", "outcome": got["outcome"], "verdict": VERDICTS[got["outcome"]][0],
             "existed": _time(got["time"]), "violations": named(got["violations"]), "missing": named(got["missing"]),
             "remarks": named(got["remarks"]), "files": len(files), "other_hashes": got["other_hashes"],
@@ -105,6 +107,7 @@ def verify(record: bytes, files: Sequence[str], ca_file: Optional[str] = None, u
                              "checked_at": None if s["checked_at"] is None else _iso(s["checked_at"] * 10 ** 6),
                              "outcome": s["token"] and s["token"][0], "reason": s["token"] and (s["token"][1] or None)}
                             for s in got["stamps"]],
+            **({"to_install": what} if what else {}),   # 0.20.0
             "honest_scope": "The record tells when the files existed, not who made them. Revocation of the TSA certificates "
                             "is not checked."}
 

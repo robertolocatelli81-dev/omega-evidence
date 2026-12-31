@@ -59,6 +59,7 @@ import json
 import os
 import platform
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -92,6 +93,8 @@ def _raise(what):
 def canon(text):
     """Canonical string of a JSON text under the family's profile (no duplicate key, no float, no NaN/Infinity, integers
     within ±(2^53-1), no lone surrogate), or None when the text is outside it."""
+    if re.search(r"(?<!\\)(?:\\\\)*\\u(?![0-9A-Fa-f]{4})", text):   # ESCAPE_NOT_HEX of the common core: 4HEXDIG on every Python
+        return None
     try:
         obj = json.loads(text, object_pairs_hook=_dup, parse_float=lambda s: _raise("float"),
                          parse_constant=lambda c: _raise("constant"), parse_int=lambda s: _int(s))
@@ -104,6 +107,8 @@ def canon(text):
 
 
 def _int(s):
+    if not s.isascii():
+        raise ValueError("a digit that is not 0-9")
     v = int(s)
     if abs(v) > (1 << 53) - 1:
         raise ValueError("int out of range")

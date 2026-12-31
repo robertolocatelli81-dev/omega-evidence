@@ -2313,6 +2313,8 @@ def _no_constant(name: str) -> Any:
 
 
 def _finite_float(text: str) -> float:
+    if not text.isascii():   # 0.20.0: json without its C module, up to Python 3.11, takes a digit of any script, and so does float
+        raise ValueError(f"number {text!r} has a digit that is not 0-9")
     f = float(text)
     if f != f or f in (float("inf"), float("-inf")):
         raise ValueError(f"number {text} is not representable as a finite double")

@@ -127,7 +127,7 @@ def read_input(path: str, limit: int = MAX_INPUT_BYTES) -> bytes:
         os.close(fd)
 
 
-from ._nucleo.jsonio import _RecursionHeadroom   # noqa: E402
+from ._nucleo.jsonio import _ESCAPE_MAYBE, _ESCAPE_NOT_HEX, _RecursionHeadroom   # noqa: E402
 from .canonical import _SAFE_INT   # noqa: E402 — ±(2^53-1): ONE integer bound for the whole package (0.10.0; it was a second copy of the same number)
 _MAX_DEPTH = 512
 
@@ -137,6 +137,8 @@ def _no_float(x):
 
 
 def _bounded_int(x):
+    if not x.isascii():   # 0.20.0: json without its C module, up to Python 3.11, takes a digit of any script, and so does int
+        raise ValueError("a digit that is not 0-9")
     v = int(x)
     if abs(v) > _SAFE_INT:
         raise ValueError("integer outside the portable range +/-(2^53-1)")
@@ -210,6 +212,23 @@ def _has_lone_surrogate(text: str) -> bool:
     return False
 
 
+def _four_hex_digits(text: str) -> None:
+    """0.20.0: json without its C module, up to Python 3.11, reads the four characters after a backslash-u with
+    int(x, 16): "\\u+041" was "A" there and not JSON elsewhere (RFC 8259 section 7: 4HEXDIG). The rule of the common core"""
+    if _ESCAPE_MAYBE.search(text) and _ESCAPE_NOT_HEX.search(text):
+        raise ValueError("not_json: an escape \\u without four hexadecimal digits")
+
+
+def _ascii_digits(number):
+    """0.20.0: `number` (int or float) for a JSON number, refused when a digit is not 0-9: json without its C module, up to Python
+    3.11, takes a digit of any script, and so do int and float (RFC 8259 section 6 has 0-9 only)"""
+    def read(text):
+        if not text.isascii():
+            raise ValueError("a digit that is not 0-9")
+        return number(text)
+    return read
+
+
 def loads_bounded(text, **kw):
     """json.loads with the nesting bound of loads_strict checked FIRST, by a linear pre-scan: refusing deep input must not
     depend on RecursionError, whose depth varies with the Python version and, since 3.14, with the C stack of the host
@@ -219,6 +238,9 @@ def loads_bounded(text, **kw):
         text = text.decode("utf-8")
     if _nesting_depth(text) > _MAX_DEPTH:
         raise ValueError(f"json_too_deep: nesting exceeds {_MAX_DEPTH}")
+    _four_hex_digits(text)
+    kw.setdefault("parse_int", _ascii_digits(int))
+    kw.setdefault("parse_float", _ascii_digits(float))
     with _RecursionHeadroom(_MAX_DEPTH):   # 0.18.0: within the bound the answer does not depend on how deep the caller is
         return json.loads(text, **kw)
 
@@ -231,6 +253,7 @@ def loads_strict(text: str):
         raise ValueError(f"json_too_deep: nesting exceeds {_MAX_DEPTH}")
     if _has_lone_surrogate(text):
         raise ValueError("lone_surrogate: unpaired UTF-16 surrogate escape is outside the acceptance profile")
+    _four_hex_digits(text)
     with _RecursionHeadroom(_MAX_DEPTH):
         return json.loads(text, object_pairs_hook=_reject_dup, parse_float=_no_float, parse_int=_bounded_int,
                           parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"JSON constant {c}")))

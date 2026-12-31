@@ -103,6 +103,43 @@ class OnFiles(unittest.TestCase):
         self.assertEqual((code, receipt["written"]), (0, True), receipt)
         return receipt
 
+    def test_an_openssl_that_cannot_check(self):
+        """0.20.0: the receipt says what to install, only when a check was not made and only when that is why"""
+        self.make("create", "r.ers", "a")
+        for missing in (None, "the openssl on PATH is LibreSSL 3.3.6: install"):
+            with mock.patch.object(T, "openssl_missing", return_value=missing):
+                self.assertNotIn("to_install", self.run_cli("verify", "r.ers", "a", *self.trust)[1])
+                with mock.patch.object(R.rfc3161._o, "run_openssl", side_effect=R.rfc3161._o.NotRun("unknown_option", "x")):
+                    code, receipt = self.run_cli("verify", "r.ers", "a", *self.trust)
+            self.assertEqual((code, receipt["outcome"]), (77, "not_established"))
+            self.assertEqual([(x["outcome"], x["reason"]) for x in receipt["time_stamps"]], [("not_established", "not_run")])
+            self.assertEqual(receipt.get("to_install"), missing)
+
+    def test_what_to_install_is_asked_of_the_openssl_in_use(self):
+        """the openssl looked at is the one the check runs; one time stamp not checked is enough; a time stamp not established
+        for another reason is not one"""
+        self.make("create", "1.ers", "a")
+        self.make("renew", "1.ers", "2.ers")
+        real, calls = R.rfc3161._o.run_openssl, []
+
+        def first_time_only(*a, **k):
+            calls.append(a)
+            if len(calls) == 1:
+                raise R.rfc3161._o.NotRun("unknown_option", "x")
+            return real(*a, **k)
+        with mock.patch.object(T, "openssl_missing", return_value="install") as asked:
+            with mock.patch.object(R.rfc3161._o, "run_openssl", side_effect=first_time_only):
+                code, receipt = self.run_cli("verify", "2.ers", "a", *self.trust)
+            self.assertEqual(sorted((x["outcome"], x["reason"] or "") for x in receipt["time_stamps"]),
+                             [("not_established", "not_run"), ("verified", "")], receipt)
+            self.assertEqual((code, receipt.get("to_install")), (77, "install"))
+            asked.assert_called_once_with(T._openssl_exe())
+            self.assertIsNotNone(T._openssl_exe())
+            code, receipt = self.run_cli("verify", "2.ers", "a", "--ca-file", os.path.join(self.ca, "other.crt"))
+            self.assertEqual((code, receipt["outcome"]), (77, "not_established"), receipt)
+            self.assertNotIn(("not_established", "not_run"), [(x["outcome"], x["reason"]) for x in receipt["time_stamps"]])
+            self.assertNotIn("to_install", receipt)
+
     def verify(self, code, *args, **want):
         got, receipt = self.run_cli("verify", *args)
         self.assertEqual(got, code, receipt)

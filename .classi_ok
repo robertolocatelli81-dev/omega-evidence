@@ -5,19 +5,19 @@ C9 omega_evidence/_tsa_keyid.py:529 None = certificato del firmatario non letto:
 C9 omega_evidence/interop/dsse.py:152 None = cryptography assente: il livello è dichiarato non verificabile
 C9 omega_evidence/interop/sigstore.py:880 None = estensione Fulcio non letta: vale come non corrispondente
 C9 omega_evidence/pqbackends/mldsa.py:67 None = algoritmo assente: il livello è dichiarato non verificabile
-C9 omega_evidence/timestamp.py:569 None = genTime non letto: chi chiama non lo tratta come un'ora verificata
+C9 omega_evidence/timestamp.py:588 None = genTime non letto: chi chiama non lo tratta come un'ora verificata
 C9 omega_evidence/verifier.py:153 {} serve solo a chi chiama gli aiuti da fuori: verify_pack passa il pacchetto già letto e rifiuta quello corrotto
-C9 tests/fuzz_toolkit.py:120 None = fuori dal profilo, il valore che il fuzzer confronta
-C9 tests/fuzz_toolkit.py:340 None = fuori dal profilo, il valore che il fuzzer confronta
+C9 tests/fuzz_toolkit.py:125 None = fuori dal profilo, il valore che il fuzzer confronta
+C9 tests/fuzz_toolkit.py:345 None = fuori dal profilo, il valore che il fuzzer confronta
 C13 omega_evidence/interop/aat.py:411 _RFC3339 e l'ora 24 sono controllati all'inizio della funzione (0.18.0): stesse risposte su 3.9, 3.11, 3.12 e 3.14 (misurato 26/12/2026)
 C15 omega_evidence/interop/sdjwt.py:325 1 e 0 si comportano come True e False: con 1 senza aud e nonce la presentazione è rifiutata più avanti; rifiutarli ora sarebbe incompatibile
-C19 omega_evidence/interop/aat.py:2420 un file mancante dà verified False «ca_file not found» su ogni token (misurato 26/12/2026); senza token nella catena il file non serve
+C19 omega_evidence/interop/aat.py:2422 un file mancante dà verified False «ca_file not found» su ogni token (misurato 26/12/2026); senza token nella catena il file non serve
 C34 verifiers/closed_schema_mutants.py:384 `--only` vuoto fa girare tutti i verificatori: il ramo più severo, banco di prova
-C35 omega_evidence/interop/aat.py:2450 il valore vuoto è già rifiutato da _refuse_empty con exit 2 (tests/test_silent_cli_20261226.py)
-C41 README.md:714 nota storica della 0.18.0: il nucleo era 0.10.0 allora
-C41 README.md:743 nota storica della 0.17.0: il nucleo era 0.7.0 allora
+C35 omega_evidence/interop/aat.py:2452 il valore vuoto è già rifiutato da _refuse_empty con exit 2 (tests/test_silent_cli_20261226.py)
+C41 README.md:751 nota storica della 0.18.0: il nucleo era 0.10.0 allora
+C41 README.md:780 nota storica della 0.17.0: il nucleo era 0.7.0 allora
 C48 omega_evidence/verifier.py:867 «--» è rifiutato prima di argparse, da solo e come valore: exit 2 su 3.9 e 3.13 (misurato 26/12/2026)
-C59 omega_evidence/ledger.py:589 0.0 e false non passano: loads_strict rifiuta i numeri con la virgola, la guardia il bool (misurato 26/12/2026)
+C59 omega_evidence/ledger.py:612 0.0 e false non passano: loads_strict rifiuta i numeri con la virgola, la guardia il bool (misurato 26/12/2026)
 C81 tests/_ogni_sistema.py:125 figlio nostro non ancora atteso: finché manca wait() resta zombie e /proc/<pid>/stat esiste
 C82 tests/test_receipt_exit74.py:656 TestJava cambia `runtime`: gli stessi casi girano su un altro programma, il verificatore Java
 C96 .github/workflows/ci.yml:142 cryptography==50.0.0 è il minimo dichiarato in pyproject, non un pin da aggiornare
@@ -34,9 +34,9 @@ C115 tests/test_sentry_20261120.py:1181 l'esito (applied, verified, fetched, anc
 C115 tests/test_sentry_20261120.py:1182 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
 C115 tests/test_stamp_granted.py:256 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
 C115 tests/test_tsa_token_signature_digest_20261217.py:198 l'esito (applied, verified, fetched, anchored) è asserito nella stessa riga o in quelle prima, insieme al motivo
-C117 omega_evidence/timestamp.py:232 file scritto dalla funzione stessa in una cartella temporanea privata: non è mai una FIFO del chiamante
+C117 omega_evidence/timestamp.py:251 file scritto dalla funzione stessa in una cartella temporanea privata: non è mai una FIFO del chiamante
 C135 omega_evidence/_tsa_keyid.py:527 legge solo il file che openssl cms -signer ha appena scritto; None è un rifiuto
-C143 README.md:1589 nota storica della 0.11.3: i test erano 39 allora (oggi 42 eseguiti: 24 metodi, ereditati da più classi)
+C143 README.md:1626 nota storica della 0.11.3: i test erano 39 allora (oggi 42 eseguiti: 24 metodi, ereditati da più classi)
 C151 omega_evidence/_tsa_keyid.py:557 la ricerca si ferma all'ultimo END (`pem[:last]`): 50.000 BEGIN senza END in 0,003 s, con un END in fondo 0,026 s (misurato 26/12/2026)
 C123 tests/test_toolkit.py:1697 la chiamata a 4 argomenti è di evidence_record.verify (0.19.0), non di timestamp.verify che il test sostituisce
 C184 omega_evidence/_tsa_keyid.py:235 corpo di un file PEM che legge anche openssl: si prende ciò che prende openssl, e le chiavi sono confrontate sui byte
@@ -44,7 +44,7 @@ C184 omega_evidence/_tsa_keyid.py:528 corpo di un file PEM che legge anche opens
 C184 omega_evidence/interop/aat.py:2002 chiave o firma di chi chiama, non del documento verificato: conta il valore, identificato dall'impronta dei byte
 C184 omega_evidence/interop/aat.py:2042 chiave o firma di chi chiama, non del documento verificato: conta il valore, identificato dall'impronta dei byte
 C184 omega_evidence/interop/aat.py:2045 chiave o firma di chi chiama, non del documento verificato: conta il valore, identificato dall'impronta dei byte
-C184 omega_evidence/interop/aat.py:2366 chiave o firma di chi chiama, non del documento verificato: conta il valore, identificato dall'impronta dei byte
+C184 omega_evidence/interop/aat.py:2368 chiave o firma di chi chiama, non del documento verificato: conta il valore, identificato dall'impronta dei byte
 C184 omega_evidence/interop/aat.py:2098 chiave o firma di chi chiama, non del documento verificato: conta il valore, identificato dall'impronta dei byte
 C184 omega_evidence/interop/dsse.py:233 corpo PEM della chiave data da chi verifica: conta la chiave, non la sua grafia
 C182 verifiers/closed_schema_mutants.py:178 file scritto dal banco stesso nella sua cartella temporanea
@@ -60,3 +60,10 @@ C174 verifiers/differential_oracle.py:250 registro scritto dal banco stesso con 
 C174 verifiers/differential_oracle.py:384 registro scritto dal banco stesso con json.dumps in ASCII: nessun altro separatore di riga
 C173 verifiers/closed_schema_mutants.py:370 opzione del banco di prova, scritta da chi lo lancia
 C173 verifiers/closed_schema_mutants.py:372 opzione del banco di prova, scritta da chi lo lancia
+C41 README.md:687 nota storica della 0.19.0: il nucleo era 0.11.0 allora
+C115 tests/test_evidence_record_20261229.py:115 lo stato (outcome) è asserito nella stessa riga, insieme al motivo
+C194 omega_evidence/ledger.py:258 _no_float refuses every float, whatever its digits; _bounded_int looks at them (isascii)
+C194 tests/fuzz_toolkit.py:99 this lambda refuses every float, whatever its digits
+C194 tests/fuzz_toolkit.py:100 this lambda calls _int, which looks at the digits (isascii)
+C115 tests/test_evidence_record_20261229.py:133 lo stato (outcome) è asserito nella stessa coppia del motivo
+C115 tests/test_evidence_record_20261229.py:140 lo stato (outcome) è asserito nella stessa coppia del motivo

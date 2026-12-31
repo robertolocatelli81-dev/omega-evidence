@@ -7,8 +7,9 @@ so anyone can prove that a record was not altered, and anyone can verify it
 **offline, without trusting the producer**.
 
 **Licence: Apache-2.0.** Self-contained: Python standard library +
-[`cryptography`](https://cryptography.io) (for Ed25519). Optional `openssl` for
-RFC 3161 timestamping.
+[`cryptography`](https://cryptography.io) (for Ed25519). Optional OpenSSL 3.0 or later, as `openssl` on PATH, for
+RFC 3161 timestamping. The openssl of macOS is LibreSSL: with it a token is not checked (`CheckNotRun`, never a verdict).
+There: `brew install openssl@3`, then `export PATH="$(brew --prefix openssl@3)/bin:$PATH"`.
 
 This is the open reference layer of the OMEGA project. It does **not** include
 OMEGA's proprietary sector engines; those remain private and interoperate with,
@@ -18,10 +19,10 @@ but do not derive from, this toolkit.
 
 ```bash
 # from PyPI (since 0.11.4, uploaded from the GitHub Release by Trusted Publishing, PEP 740 attestations)
-pip install omega-evidence==0.19.0
+pip install omega-evidence==0.20.0
 
 # or straight from the tagged source
-pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.19.0
+pip install git+https://github.com/robertolocatelli81-dev/omega-evidence@v0.20.0
 ```
 
 Release artifacts (`.whl` / `.tar.gz`) are attached to each
@@ -483,7 +484,7 @@ year)` says by which year the last time-stamp must be renewed — it reads the s
 the certificates the token carries (not those of the trust anchor, and without verifying the token: the answer carries
 `token_verified: false` in every branch, and a token that only names a post-quantum algorithm reads as acceptable — use
 it on a record `verify_evidence_record` has accepted) and dates them with
-the registry of omega-nucleo-comune 0.11.0, copied unmodified into `omega_evidence/_nucleo` by
+the registry of omega-nucleo-comune 0.11.1, copied unmodified into `omega_evidence/_nucleo` by
 `nucleo_sync.py` (NIST IR 8547, final, October 2026, Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030,
 disallowed after 2035; ML-DSA and SLH-DSA have no end year) — a schedule, not a forecast; an algorithm the registry has
 no name for, and a time that is only asserted, are `due`); Ed25519 with an optional post-quantum
@@ -596,11 +597,47 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   not say who made the files, nor that a group is complete.
 - **Not covered:** revocation of the TSA certificates; the encryption of archived data (RFC 4998 section 6: an `encryptionInfo` is
   named in `remarks`, and the files checked are the ones given, as they are); a record inside a CMS signature (appendix A);
-  the XML form of RFC 6283; the PDF and ASiC containers. OpenSSL 3.0 or later is needed: before, `not_established`.
+  the XML form of RFC 6283; the PDF and ASiC containers. OpenSSL 3.0 or later is needed: with
+  an older one, with LibreSSL or with none, `not_established`, and `to_install` in the receipt says what to install (0.20.0).
   Known and left so: a RSASSA-PSS signature over SHA-2 whose MGF1 is SHA-1 is taken; each run of openssl has 15 seconds, and
   nothing bounds the time of a whole record, of up to 64 time-stamps.
 
 ## Release notes
+
+### 0.20.0 — a malformed certificate in a time-stamp token (not released)
+
+- **`timestamp.verify` refuses a token that carries a malformed certificate, also one the check does not need.** The certificates
+  of a token are under no signature (the field of RFC 5652 section 5.1; what is signed is in sections 5.4 and 5.5). Since 0.18.0
+  openssl is given only those whose key is admitted; one that is not even a certificate was left out with the others, and nobody had
+  read it. Measured on 2026-12-31 on a token of FreeTSA, with each of its 37,144 bits changed alone (OpenSSL 4.1.1; the path checked
+  now): 0.19.0 took 279 that `openssl ts -verify` refuses, all in the copy of the root the token carries (with `at_gen_time=True` it
+  refused them: "the token's genTime could not be read"); now none, and the 14,805 it takes are the ones it took. In none was the
+  time, the hash or the signature another one, and each of the 279, once the damaged copy is taken out, is a token openssl accepts:
+  who changed it gained nothing the token as issued did not give. Now openssl reads the token as received before it is `verified`;
+  else `reason` is "a certificate the token carries is malformed; the check does not need it and the signature of the TSA does not
+  cover it".
+  - *Not refused:* a well-formed certificate more than needed, whatever its key (RFC 3161 section 2.4.1: the field "may also contain other
+    certificates"). 1269 different tokens the author holds, of public authorities and of tests (not kept here), are all read whole, and on
+    each of them the answer is that of 0.19.0 (2026-12-31).
+  - *Not looked at:* the inside of the other choices RFC 5652 section 10.2.2 allows there, an attribute certificate (`[1]`, `[2]`), a
+    PKCS #6 extended certificate (`[0]`) and another format (`[3]`, an identifier and anything after it): openssl takes the octets of
+    each as they are, in DER or not. `openssl ts -verify` refuses a token that has one.
+  - With `at_gen_time=True` genTime is read from the token without the certificates left out: one with an attribute certificate was "the
+    token's genTime could not be read". For `omega-evidence-record` nothing changes: `create` and `renew` never wrote a record on
+    such a token (`openssl ts -reply` does not read it), `verify` takes one in a record made elsewhere (the common core gives openssl
+    the token as received) and has `not_established` for one with a malformed certificate.
+- **An openssl that cannot make the check says what to install.** `CheckNotRun` names the one found (`LibreSSL 3.3.6`, `OpenSSL 1.1.1w`) and
+  what to do; the receipt of `omega-evidence-record verify` has `to_install`. There is still no verdict with it.
+- **A token of a granted reply that openssl does not read whole is not `crypto_verified` either**, also when its imprint is another one
+  (a signer named by its key identifier had `crypto_verified: true` there). When openssl ends without saying whether it read the token, there is no verdict
+  (`CheckNotRun`), not a refusal.
+- **A status with a member RFC 3161 section 2.4.2 does not have** is "the TSA did not grant the request" also for a signer named by its key
+  identifier (it was taken there until 0.19.0, and refused for a signer named by issuer and serial number). The status is outside the token.
+- **The JSON readers read the same texts without the C module of `json`.** Up to Python 3.11 without it
+  `ledger.loads_strict` read `{"a": 1６}` as 16 and `"\u+041"` as "A", `ledger.loads_bounded` too: a digit that is not 0-9 and an escape
+  without four hexadecimal digits are refused on every Python (the rule of the common core). With the C module, the one of
+  CPython, nothing changes.
+- **The common core** is omega-nucleo-comune 0.11.1.
 
 ### 0.19.0 — evidence records of RFC 4998 (30 December 2026)
 
@@ -2116,8 +2153,9 @@ CI on Linux, macOS and Windows, Python 3.9 to 3.14, with and without `cryptograp
 python3 tests/test_toolkit.py                       # unit + end-to-end, incl. N threads / N processes appending to one ledger
 python3 tests/test_receipt_exit74.py                # a receipt not written whole is exit 74 in the four CLIs (real processes)
 python3 tests/test_tsa_signer_key_id_20261117.py    # RFC 3161: a signer named by subjectKeyIdentifier (local TSA built with openssl)
-python3 tests/test_tsa_rule10_20261229.py          # 0.19.0: genTime out of form, critical extension, certificates named (local TSA; fails on 0.18.0)
+python3 tests/test_tsa_rule10_20261229.py          # genTime out of form, critical extension, certificates named (0.19.0), a malformed certificate not needed (0.20.0); local TSA
 python3 tests/test_one_spelling_20261230.py        # 0.19.0: base64 has one spelling; a FIFO as trust anchors (fails on 0.18.0)
+python3 tests/test_json_digits_20261231.py          # the JSON readers with and without the C module of json: digits 0-9, four hex digits (0.20.0)
 python3 tests/test_sdjwt_es256_typ_20261117.py      # SD-JWT VC: ES256 bound to P-256 and typ dc+sd-jwt (needs cryptography)
 python3 tests/test_sdjwt_kb_20261117.py             # SD-JWT+KB: Key Binding JWT, RFC 9901 §7.3 (needs cryptography)
 python3 tests/test_nist_acvp_vectors_20261117.py    # ML-DSA-65 vectors: every NIST case against NIST's verdict, closed reader
