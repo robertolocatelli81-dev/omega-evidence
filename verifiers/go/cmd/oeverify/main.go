@@ -45,6 +45,10 @@ func main() {
 		os.Exit(2)
 	}
 	args := os.Args[1:]
+	if oe.PrivateKeyArgument(args, "-expect-pq-key", "--expect-pq-key") { // 0.20.0
+		fmt.Fprintln(os.Stderr, "usage: "+oe.KeyAsArgument)
+		os.Exit(2)
+	}
 	given := map[string]bool{} // 0.18.0: a value flag is given once; package flag keeps the last of two
 	once := func(name string) {
 		if given[name] {
@@ -65,7 +69,7 @@ func main() {
 		}
 		if eq := strings.IndexByte(name, '='); eq >= 0 { // -flag=value: the value must be non-empty and not flag-like
 			if k, v := name[:eq], name[eq+1:]; (k == "ledger" || k == "trust-store" || k == "expect-pq-key") && (v == "" || strings.HasPrefix(v, "-")) {
-				fmt.Fprintf(os.Stderr, "usage: -%s needs a value (got %q)\n", k, v)
+				fmt.Fprintf(os.Stderr, "usage: -%s needs a value, and not one that starts with -\n", k)
 				os.Exit(2)
 			}
 			once(name[:eq])
@@ -73,12 +77,7 @@ func main() {
 		}
 		if name == "ledger" || name == "trust-store" || name == "expect-pq-key" { // r13: EVERY occurrence — flag.Visit sees the final value only,
 			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") { // so `-ledger -require-pq -ledger L` ate the boolean flag
-				fmt.Fprintf(os.Stderr, "usage: -%s needs a value (got %q)\n", name, func() string {
-					if i+1 < len(args) {
-						return args[i+1]
-					}
-					return ""
-				}())
+				fmt.Fprintf(os.Stderr, "usage: -%s needs a value, and not one that starts with -\n", name)
 				os.Exit(2)
 			}
 			once(name)
@@ -88,7 +87,7 @@ func main() {
 	flag.Parse()
 	flag.Visit(func(f *flag.Flag) { // a value flag given with "" (or a flag as its value): usage (one grammar in the four, 21/09/2026)
 		if v := f.Value.String(); v == "" || strings.HasPrefix(v, "-") {
-			fmt.Fprintf(os.Stderr, "usage: -%s needs a value (got %q)\n", f.Name, v)
+			fmt.Fprintf(os.Stderr, "usage: -%s needs a value, and not one that starts with -\n", f.Name)
 			os.Exit(2)
 		}
 	})

@@ -20,7 +20,6 @@ What the adapter decides, each a reading of the corpus and not of the draft:
     is written for -09), or verify_chain's own choice without it;
   * strict=False, the draft's minimum (see verify_chain), unless --strict.
 """
-import argparse
 import base64
 import json
 import os
@@ -28,6 +27,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from omega_evidence.interop import aat  # noqa: E402
+from omega_evidence._nucleo.arguments import KeyParser  # noqa: E402
 
 
 def _b64u(s: str) -> bytes:
@@ -86,7 +86,7 @@ def run(trail: str, context: str, revision=None, strict: bool = False) -> dict:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = KeyParser(description=__doc__.split("\n")[0])
     ap.add_argument("--revision", choices=aat.AAT_REVISIONS)
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("trail")

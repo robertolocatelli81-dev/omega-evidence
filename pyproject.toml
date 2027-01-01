@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.1"]   # PEP 639: license expression and license-files
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ version = "0.20.0"
 description = "Open, standard toolkit for verifiable, long-term compliance evidence"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "omega_evidence/_nucleo/LICENSE", "omega_evidence/_nucleo/NOTICE"]
 authors = [{ name = "Roberto Locatelli" }]
 keywords = ["evidence", "audit", "hash-chain", "rfc3161", "eidas", "provenance", "compliance"]
 dependencies = ["cryptography>=50.0.0"]
@@ -21,7 +22,7 @@ include = ["omega_evidence*"]
 
 [tool.setuptools.package-data]
 "omega_evidence.pqbackends" = ["vectors/*.jsonl"]   # 0.12.0: the NIST vectors of the ML-DSA KAT gate ship in the wheel
-"omega_evidence._nucleo" = ["LICENSE", "NOTICE", "NUCLEO_MANIFEST.json"]   # the copy of omega-nucleo-comune 0.11.1
+"omega_evidence._nucleo" = ["LICENSE", "NOTICE", "NUCLEO_MANIFEST.json"]   # the copy of omega-nucleo-comune 0.11.2
 
 [project.scripts]
 omega-evidence-verify = "omega_evidence.verifier:main"

@@ -11,7 +11,6 @@ allocations; ru_maxrss: the process, on Linux its VmHWM, which does not hold the
 verified, with time and peak memory. --smoke shrinks everything so a CI runner only checks that it runs (no threshold:
 shared runners are not a measurement)."""
 
-import argparse
 import json
 import os
 import platform
@@ -24,6 +23,7 @@ import tracemalloc
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from omega_evidence import canonical, ledger, pack, signing, trust, verify_pack  # noqa: E402
+from omega_evidence._nucleo.arguments import KeyParser  # noqa: E402
 
 
 def _host():
@@ -179,7 +179,7 @@ def bench(scale, big, latency_n, batch_size=256):
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = KeyParser(description=__doc__.split("\n")[0])
     ap.add_argument("--scale", type=int, default=20000, help="entries / operations for the throughput runs")
     ap.add_argument("--big", type=int, default=1_000_000, help="entries of the batch-mode scale run (0 = skip)")
     ap.add_argument("--latency-n", type=int, default=1000, help="samples for the sync-append and e2e latency runs")

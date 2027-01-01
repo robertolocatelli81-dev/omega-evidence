@@ -54,8 +54,8 @@
       "id": "omega-nucleo-comune",
       "kind": "github-release",
       "ref": "robertolocatelli81-dev/omega-nucleo-comune",
-      "pinned": "v0.11.1",
-      "why": "the copy in omega_evidence/_nucleo/ (ci.yml checks it is v0.11.1 unmodified)"
+      "pinned": "v0.11.2",
+      "why": "the copy in omega_evidence/_nucleo/ (ci.yml checks it is v0.11.2 unmodified)"
     }
   ]
 }

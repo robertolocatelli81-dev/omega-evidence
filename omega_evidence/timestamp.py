@@ -597,7 +597,7 @@ def _as_the_core(out: Dict, raw: bytes, received: bytes, ca_file: str, untrusted
     0.20.0: `raw` holds only the certificates whose key is admitted, `received` is the reply as the caller gave it, and nothing is
     taken unless openssl reads its token whole: a certificate left out was otherwise read by nobody, malformed or not"""
     if not (out["granted"] and out["imprint_ok"]):
-        return _read_whole(out, received, exe, d, timeout, write)
+        return _read_whole(out, received, exe, d, timeout)
     pem = read_input(ca_file)
     settings = b"-----BEGIN TRUSTED" in pem   # openssl's own trust settings, which the core does not read
     try:
@@ -630,18 +630,20 @@ def _as_the_core(out: Dict, raw: bytes, received: bytes, ca_file: str, untrusted
     except (ValueError, IndexError):
         if out["crypto_verified"]:
             out.update(verified=False, crypto_verified=False, reason=_CORE_WHY["not_read"])
-    return _read_whole(out, received, exe, d, timeout, write)
+    return _read_whole(out, received, exe, d, timeout)
 
 
-def _read_whole(out: Dict, received: bytes, exe: str, d: str, timeout: int, write) -> Dict:
+def _read_whole(out: Dict, received: bytes, exe: str, d: str, timeout: int) -> Dict:
     """0.20.0: the signature and the path of a token are not taken (`crypto_verified`) unless openssl reads the token as received,
     whole; also when the imprint is not the one asked. A reply that is not granted holds no token to read (RFC 3161 2.4.2)"""
     if out["crypto_verified"] and out["granted"]:
-        whole = os.path.join(d, "whole.der")
-        write(whole, rfc3161.token_of(received))
-        # cms, not ts: ts does not read the other choices that RFC 5652 10.2.2 allows there
-        if _run_openssl([exe, "cms", "-cmsout", "-noout", "-inform", "DER", "-in", whole], capture_output=True,
-                        timeout=timeout).returncode != 0:
+        try:
+            whole = _nucleo_openssl.token_read_whole(received, d, lambda args: _run_openssl([exe, *args], capture_output=True, timeout=timeout))
+        except CheckNotRun:
+            raise
+        except OSError as e:
+            raise _not_run("cannot write a temporary file for openssl", e) from e
+        if not whole:
             out.update(verified=False, crypto_verified=False, reason=_CORE_WHY["certificates"])
     return out
 

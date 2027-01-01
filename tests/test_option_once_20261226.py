@@ -33,7 +33,7 @@ class OptionOnce(unittest.TestCase):
         def stop(p, args=None, namespace=None):
             seen.append(p)
             raise SystemExit(0)
-        with mock.patch.object(argparse.ArgumentParser, "parse_args", stop), contextlib.suppress(SystemExit):
+        with mock.patch.object(verifier.CliParser, "parse_args", stop), contextlib.suppress(SystemExit):
             main(["x"])
         return seen[0]
 

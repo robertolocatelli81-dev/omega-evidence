@@ -594,3 +594,24 @@ def token_with_admitted_certificates(reply: bytes, *, at: str) -> Optional[Tuple
         return b"".join(_tlv(t, v) for t, v in els)
     token = _tlv(0x30, cat(ci[:1]) + _tlv(0xA0, _tlv(0x30, cat(sd))))
     return _tlv(0x30, cat(kids[:1]) + token), out
+
+
+def token_read_whole(reply: bytes, folder: str,
+                     run: Callable[[List[str]], "subprocess.CompletedProcess[bytes]"]) -> bool:
+    """Rule 6: whether openssl reads the token of `reply` (a TimeStampResp that holds one) with every certificate it came
+    with. token_with_admitted_certificates takes some away unread by openssl, malformed ones too: a work that gives openssl
+    what it kept takes no token for which this is False. `run` and `folder` as in anchors_above. ValueError when `reply`
+    is not DER or holds no token; NotRun `no_answer` when openssl ends without saying that it did not read its input
+    (rule 1: a file it cannot open is exit 2 as well). The other choices of RFC 5652 10.2.2 (an attribute certificate,
+    another format) are taken with their octets as they are: `ts` reads none of them, `cms` does not look inside."""
+    top = _der_items(bytes(reply))
+    kids = _der_items(top[0][1]) if len(top) == 1 and top[0][0] == 0x30 else []
+    if len(kids) != 2 or kids[1][0] != 0x30:
+        raise ValueError("not a TimeStampResp that holds a token")
+    path = os.path.join(folder, "nucleo_whole.der")
+    with open(path, "wb") as f:
+        f.write(_tlv(*kids[1]))
+    r = run(["cms", "-cmsout", "-noout", "-inform", "DER", "-in", path])
+    if r.returncode != 0 and b"Error reading" not in r.stderr:
+        raise NotRun("no_answer", "`cms` ended (exit %d) without a verdict" % r.returncode)
+    return r.returncode == 0

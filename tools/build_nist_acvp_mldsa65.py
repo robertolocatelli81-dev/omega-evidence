@@ -24,6 +24,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from omega_evidence._nucleo.arguments import KEY_AS_ARGUMENT, private_keys  # noqa: E402
+
 COMMIT = "975de31eb83d87039ec88934fdc47d8c312b892d"   # usnistgov/ACVP-Server master on 2026-11-17 (committed 2026-08-12)
 SHA256 = {"sigVer": "47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437",
           "sigGen": "72dcaf5f69853ca267ccd16af9cb40949786aca0fcfbf05d1ebeba132b93af22"}
@@ -64,6 +67,9 @@ def build(sigver_path: str, siggen_path: str) -> list:
 
 
 def main(argv):
+    if private_keys(argv[1:]):
+        print(KEY_AS_ARGUMENT, file=sys.stderr)
+        raise SystemExit(2)
     if len(argv) != 3:
         raise SystemExit(__doc__)
     rows = build(argv[1], argv[2])

@@ -484,7 +484,7 @@ year)` says by which year the last time-stamp must be renewed — it reads the s
 the certificates the token carries (not those of the trust anchor, and without verifying the token: the answer carries
 `token_verified: false` in every branch, and a token that only names a post-quantum algorithm reads as acceptable — use
 it on a record `verify_evidence_record` has accepted) and dates them with
-the registry of omega-nucleo-comune 0.11.1, copied unmodified into `omega_evidence/_nucleo` by
+the registry of omega-nucleo-comune 0.11.2, copied unmodified into `omega_evidence/_nucleo` by
 `nucleo_sync.py` (NIST IR 8547, final, October 2026, Table 2: ECDSA, EdDSA and RSA signatures deprecated after 2030,
 disallowed after 2035; ML-DSA and SLH-DSA have no end year) — a schedule, not a forecast; an algorithm the registry has
 no name for, and a time that is only asserted, are `due`); Ed25519 with an optional post-quantum
@@ -604,8 +604,27 @@ from the record is never trust. `--untrusted` gives certificates to build a path
 
 ## Release notes
 
-### 0.20.0 — a malformed certificate in a time-stamp token (not released)
+### 0.20.0 — a private key typed on the command line is not repeated; a malformed certificate in a time-stamp token (1 January 2027)
 
+- **A private key given as an argument by mistake is refused, exit 2, before anything is read or written, and is not repeated.** In the
+  place of a pack, of a file, of an option's value or of a subcommand it came out of the error, or of the receipt that names the file not
+  found, and stays in logs. The three Python commands and the verifiers in Go, Java and JavaScript now look at the arguments first: a PEM, 43
+  or more hexadecimal or base64 digits (also in groups or lines), 31 or more bytes one by one, a secret seed of Stellar.
+  Measured on 2027-01-01 with invented keys in every place and option, misspelt options included: of 5284 command lines of the Python commands
+  0.19.0 repeated 20 characters or more of the key in 1938, 0.20.0 in none; of 204 for each of the others, Go in 66, Java in 23, JavaScript in 23,
+  now none. The rule is written four times (the common core, `verifiers/go/keyarg.go`, `OeVerify.java`, `oeverify.mjs`): on 150000 lists of arguments
+  made at random around those forms the four gave the same answer.
+  - *Exit codes:* a command line with such an argument ends with 2; it was 2, 1 or 77.
+    So does a path that is not there and has 43 or more letters, digits, `/`, `_` or `-` in a row, of both cases, without an extension after them.
+  - *Taken as before:* a path that is there, a new name in a folder that is there (for a file whose name has the form of a key write `./`
+    before it), and the values that are public: `--expect-pq-key`, `--agent-kid`, `--recorder-kid`, `--tombstone-kid`, `--anchored-head`,
+    `--prior-tail-hash`, `--tsa`, the kid of `--key KID=PATH`. A PEM is refused there too.
+  - *Not recognised:* a secret shorter than 43 characters; a key that is the whole name of a file in a folder that is there (`FOLDER/KEY`); a
+    hexadecimal key after a `/`, whether the folder is there or not, or with an extension (`KEY.pem`); a key in base32 or bech32 (but for the seed of
+    Stellar); a key typed where a public value of the same form goes. The shell, its history and the process list have seen the key all the same: replace it.
+  - `unrecognized arguments` and `needs a value` no longer repeat values, whatever their form: a short password after a misspelt option came out there.
+  - The programs in `tools/`, `closed_schema_mutants.py`, `bench_toolkit.py` and `fuzz_toolkit.py` refuse such an argument too. Tests:
+    `tests/test_key_argument_20270101.py`.
 - **`timestamp.verify` refuses a token that carries a malformed certificate, also one the check does not need.** The certificates
   of a token are under no signature (the field of RFC 5652 section 5.1; what is signed is in sections 5.4 and 5.5). Since 0.18.0
   openssl is given only those whose key is admitted; one that is not even a certificate was left out with the others, and nobody had
@@ -637,7 +656,11 @@ from the record is never trust. `--untrusted` gives certificates to build a path
   `ledger.loads_strict` read `{"a": 1６}` as 16 and `"\u+041"` as "A", `ledger.loads_bounded` too: a digit that is not 0-9 and an escape
   without four hexadecimal digits are refused on every Python (the rule of the common core). With the C module, the one of
   CPython, nothing changes.
-- **The common core** is omega-nucleo-comune 0.11.1.
+- **The common core** is omega-nucleo-comune 0.11.2.
+- **Packaging:** the licence is declared as an SPDX expression (`License-Expression: Apache-2.0`, PEP 639), and the licence files of the
+  common core are in the wheel's metadata beside `LICENSE` and `NOTICE`. setuptools says it will stop accepting the older form on 18 February
+  2027. Building from source needs setuptools 77.0.1 or later, which pip fetches by itself; Python 3.9 is still enough. The code in
+  the wheel is the same. The release workflow installs its build tools by hash (`.github/build-requirements.txt`).
 
 ### 0.19.0 — evidence records of RFC 4998 (30 December 2026)
 
@@ -2156,6 +2179,7 @@ python3 tests/test_tsa_signer_key_id_20261117.py    # RFC 3161: a signer named b
 python3 tests/test_tsa_rule10_20261229.py          # genTime out of form, critical extension, certificates named (0.19.0), a malformed certificate not needed (0.20.0); local TSA
 python3 tests/test_one_spelling_20261230.py        # 0.19.0: base64 has one spelling; a FIFO as trust anchors (fails on 0.18.0)
 python3 tests/test_json_digits_20261231.py          # the JSON readers with and without the C module of json: digits 0-9, four hex digits (0.20.0)
+python3 tests/test_key_argument_20270101.py         # a private key as an argument: every option and place of every command, the four verifiers (0.20.0)
 python3 tests/test_sdjwt_es256_typ_20261117.py      # SD-JWT VC: ES256 bound to P-256 and typ dc+sd-jwt (needs cryptography)
 python3 tests/test_sdjwt_kb_20261117.py             # SD-JWT+KB: Key Binding JWT, RFC 9901 §7.3 (needs cryptography)
 python3 tests/test_nist_acvp_vectors_20261117.py    # ML-DSA-65 vectors: every NIST case against NIST's verdict, closed reader

@@ -714,7 +714,7 @@ class TestCustodian(Base):
     def test_the_statement_is_not_backdated(self):
         recs = self.chain(close=False)
         last = recs[-1]["timestamp"]
-        later = "2027-01-01T00:00:00.000Z"
+        later = "2100-01-01T00:00:00.000Z"
         for kw in ({"timestamp": "2020-01-01T00:00:00.000Z"}, {"as_of": later}, {"as_of": later, "timestamp": last}):
             with self.assertRaises(ValueError, msg=str(kw)):
                 aat.completeness_statement(recs, **kw)

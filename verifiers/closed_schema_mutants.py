@@ -46,6 +46,7 @@ sys.path.insert(0, DEFAULT_TREE)
 from omega_evidence import pack as P, signing  # noqa: E402
 from omega_evidence.ledger import _hash_entry  # noqa: E402
 from omega_evidence._nucleo.programs import which_absolute  # noqa: E402
+from omega_evidence._nucleo.arguments import KeyParser  # noqa: E402
 
 # the closed lists, copied from the README (not read from a verifier)
 SIG_KEYS = ("signer_id", "sig_alg", "public_key_b64", "fingerprint", "signed_pack_sha3", "signature_b64", "signed_utc", "pq_sig_alg", "pq_public_key_b64", "pq_signature_b64")
@@ -366,7 +367,7 @@ def layer_detail(receipt, layer):
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):   # a mutated key outside the console's code page must not stop the report
         sys.stdout.reconfigure(errors="backslashreplace")
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = KeyParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--n", type=int, default=None, help="number of mutations (default 800; --quick = 100)")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--seed", type=int, default=20261011)

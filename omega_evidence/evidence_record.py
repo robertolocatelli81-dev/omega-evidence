@@ -178,6 +178,7 @@ def _parser() -> CliParser:
 def main(argv: Optional[List[str]] = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     p = _parser()
+    p.refuse_keys(raw)
     if "" in raw or "--" in raw or any(x.startswith("--") and x.endswith("=") for x in raw):   # an unset variable is no name
         p.error("an empty argument, or --")
     a = p.parse_args(raw)

@@ -42,6 +42,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+from omega_evidence._nucleo.arguments import KEY_AS_ARGUMENT, private_keys  # noqa: E402
 from omega_evidence._nucleo.programs import which_absolute  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "..", "tests", "fixtures", "real_github_20261118.json")
@@ -227,6 +228,9 @@ def measure(d: str) -> dict:
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if private_keys(argv):
+        print(KEY_AS_ARGUMENT, file=sys.stderr)
+        return 2
     if len(argv) != 2 or argv[0] not in ("fetch", "measure"):
         print(__doc__, file=sys.stderr)
         return 2

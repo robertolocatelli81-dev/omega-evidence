@@ -69,6 +69,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from omega_evidence import canonical, ledger, pack, signing, trust, verifier  # noqa: E402
+from omega_evidence._nucleo.arguments import KeyParser  # noqa: E402
 
 FIXED_UTC = "2026-09-28T00:00:00+00:00"
 FIXED_TS = "2026-09-28T00:00:00Z"
@@ -844,7 +845,7 @@ def _run(args, root, keep):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = KeyParser(description=__doc__.split("\n")[0])
     ap.add_argument("--seed", type=int, default=20260928)
     ap.add_argument("--iterations", type=int, default=2000, help="0 = no bound (use --seconds)")
     ap.add_argument("--seconds", type=float, default=0, help="stop after this many seconds (0 = no bound)")

@@ -66,6 +66,8 @@ are in their public repositories, reachable by hash, on branches that are not th
                       tests give. Its code and the one of Bouncy Castle were run or read for comparison, not copied.
 - nucleo/rfc3161.py   (0.11.0): after omega-evidence omega_evidence/_tsa_keyid.py (a5770ec, Apache-2.0, same author);
                       the comparison of two names after the behaviour of OpenSSL (crypto/x509/x_name.c, Apache-2.0).
+- nucleo/arguments.py (0.11.2): cryptovalid commit b461852 (0.35.1), verifier.py `_is_path`, `_in_folder`, `_is_key`,
+                      `_secrets` and `Parser`; the form of a secret seed of Stellar from SEP-23, a fact, no text copied.
 - tests/test_vectors_rfc8785.py reads the vectors of RFC 8785 (A. Rundgren, B. Jordan, S. Erdtman, 2020, IETF Trust)
                       at test time from the official text named by NUCLEO_RFC8785; no vector, table or sample of the
                       RFC is kept in this repository: the test finds them by three short phrases of that text, and

@@ -1,8 +1,9 @@
 {
   "files": {
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "NOTICE": "b6ec78329818a405593cc18a762fe421712c242e2261e0876c4d6a380277638f",
-    "__init__.py": "5425c730866c9dfc475fba585e112ac99d54df627c4ac5ae3158940853a32b89",
+    "NOTICE": "e9d475ce469fd04f31b21bdf7e2f4428f9665be8fb1b47c99484da599fddea9f",
+    "__init__.py": "7fee1eaf92867d63a61fb9477298520a3654a4d0dd870d1f45c75a906c4fa300",
+    "arguments.py": "e012fbdc06c56f5c3b3ded8453bed76805bee1bcab2d1a19fcba2d953b020980",
     "bell_beacon.py": "c4394a8927e12c19e86ce38f2544ac050364f3ce1b65bbf9bb5d97f082067b32",
     "canonical.py": "54e4e48081575a4f15b394bc4347ef96702c088ae14b861aaefa3109be6aff91",
     "ed25519_order.py": "300307edff1d069096a5645183819b7a4821bea32b0b3b04adb2cecb21205235",
@@ -13,12 +14,12 @@
     "jsonio.py": "5017229789b5d4d0e73a590f2db26f949b96aa8f16749d86488111735f667b4f",
     "longterm.py": "e235e8e914b5d943a12091db75bb40f988435e7db68ff7d0d7aedb56392953fe",
     "mldsa.py": "89d5e442e4fc1b2f90ba550ba0d566dd1f0a4c946401757dab4bb48026f6bf97",
-    "openssl.py": "f183cddd4046f56088309c1231fae26c92a676c596b1048a806f83affdb648fe",
+    "openssl.py": "38aec15d0187e81b1e74f948540ced2afbf8b4ae7f58d33d78480b2bd60592a9",
     "programs.py": "485153a7d908345f55693e87e90ad5baab35d467f02370d86e16422a51806fa3",
     "registry.py": "fc40e977e5e819fc520bf6a40c5b9334524bf6f3ae58aea644b950d1ee9017a0",
     "rfc3161.py": "2763a8fee68bbed6d01f7a473f4a77c8d86fbc78b6498727ac510b49836ee420"
   },
   "format": "omega-nucleo-manifest/1",
-  "nucleo_commit": "0eb237f751190043a89dba2cbbcf34970865ed8c",
-  "nucleo_version": "0.11.1"
+  "nucleo_commit": "4362d25f81b3e345cb03b87065a21686877303db",
+  "nucleo_version": "0.11.2"
 }

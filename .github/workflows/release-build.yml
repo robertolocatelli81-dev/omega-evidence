@@ -1,10 +1,13 @@
 name: Build and test the release distributions
 
-# On a GitHub Release: build sdist + wheel, check metadata, run the tests. Distribution is the GitHub
+# On a GitHub Release, and on every push so that it is not run for the first time at a release (a change to
+# .github/build-requirements.txt included): build sdist + wheel, check metadata, run the tests. Distribution is the GitHub
 # Release itself (and the author's PEP 503 index). The upload to PyPI is pypi.yml: it takes the released wheel and
 # sdist as they are (checked against SHA256SUMS), after the author approves the pypi environment.
 
 on:
+  push:
+    branches: ["**"]
   release:
     types: [published]
 
@@ -19,18 +22,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.x"
-      - name: Build sdist and wheel
+          python-version: "3.12"   # the one .github/build-requirements.txt is made for
+      - name: Build sdist and wheel (tools pinned by hash; no isolation, so the pinned setuptools is the one used)
         run: |
-          python -m pip install build
-          python -m build
+          python -m pip install --require-hashes --no-deps -r .github/build-requirements.txt
+          python -m pip check   # --no-deps: a dependency missing from the list ends here
+          python -m build --no-isolation
       - name: Verify metadata
-        run: |
-          python -m pip install twine
-          python -m twine check dist/*
+        run: python -m twine check --strict dist/*
       - name: Run tests before publishing
         run: |
-          python -m pip install .
+          python -m pip install dist/*.whl
           python tests/test_toolkit.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

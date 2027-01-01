@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import hashlib
+from ._nucleo import arguments as _arguments
 from .canonical import sha3, sha256_bytes
 from .pack import _honest_scope_declares_limit
 from .ledger import entries_text, loads_strict, read_input, verify_text_reason
@@ -799,20 +800,53 @@ class _Once(argparse._StoreAction):
         super().__call__(parser, namespace, values, option_string)
 
 
+# 0.20.0: what may have the form of a private key and is none: a public key, a digest, a key id, an address (rule "A private key on
+# the command line" of omega-nucleo-comune). tests/test_key_argument_20270101.py sorts every option and place of every command.
+PUBLIC = frozenset(("--agent-kid", "--anchored-head", "--expect-pq-key", "--prior-tail-hash", "--recorder-kid", "--tombstone-kid", "--tsa"))
+
+
+def _looked_at(argv: List[str]) -> List[str]:
+    """`argv` as the search for a private key reads it: of `--key KID=PATH` the path alone"""
+    out = []
+    for i, arg in enumerate(argv):
+        value = arg[6:] if arg.startswith("--key=") else arg if i and argv[i - 1] == "--key" else ""
+        out.append(value.split("=", 1)[1] if "=" in value.rstrip("=") else arg)
+    return out
+
+
 class CliParser(argparse.ArgumentParser):
     """argparse with its output through the writers above (0.11.3). The usage and error lines go to stderr with a write
     that never raises (argparse's own: with stderr full the interpreter's last flush exited 120; with stderr closed the
     usage went to STDOUT, and the exit was 1 on Python 3.9 and 3.11 — measured 13/10/2026); the exit code stays 2. `-h`
-    prints the help as the command's output: not written whole, the exit is 74."""
+    prints the help as the command's output: not written whole, the exit is 74.
+    0.20.0: an argument with the form of a private key where none of PUBLIC is taken: exit 2, before anything is read."""
+    _argv: List[str] = []
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for action in (None, "store"):   # what add_argument makes, of the groups too
             self.register("action", action, _Once)
 
+    def refuse_keys(self, argv: List[str]) -> None:   # also before the checks a command makes ahead of the parser
+        self._argv = argv
+        if _arguments.private_keys(_looked_at(argv), PUBLIC):
+            self.error(_arguments.KEY_AS_ARGUMENT)
+
     def parse_known_args(self, args=None, namespace=None):
         self._given = set()
-        return super().parse_known_args(args, namespace)
+        argv = list(sys.argv[1:] if args is None else args)
+        self.refuse_keys(argv)
+        return super().parse_known_args(argv, namespace)
+
+    def parse_args(self, args=None, namespace=None):   # argparse's own repeats every argument it does not know, values too
+        known, unknown = self.parse_known_args(args, namespace)
+        if unknown:
+            names = [m.group() for m in (_re.match("--[a-z][a-z0-9-]*", x) for x in unknown) if m]
+            self.error("unrecognized arguments: " + (" ".join(names) or f"{len(unknown)}, not repeated here"))
+        return known
+
+    def error(self, message):   # nor a public value: nothing says that it is what was meant
+        super().error(_arguments.KEY_AS_ARGUMENT if _arguments.repeats(message, _arguments.private_keys(self._argv)) else message)
 
     def print_usage(self, file=None):   # argparse calls it only from error(), meaning stderr
         _say(self.format_usage())
@@ -846,6 +880,7 @@ def main(argv=None) -> int:
     ONE_DASH = {"-ledger": "--ledger", "-trust-store": "--trust-store", "-expect-pq-key": "--expect-pq-key", "-require-pq": "--require-pq",
                 "-require-signed": "--require-signed"}
     raw = [ONE_DASH.get(x.split("=", 1)[0], x.split("=", 1)[0]) + ("=" + x.split("=", 1)[1] if "=" in x else "") if x.split("=", 1)[0] in ONE_DASH else x for x in raw]
+    p.refuse_keys(raw)
     if "--" in raw or any(x.startswith(("--require-pq=", "--require-signed=")) for x in raw):   # no "--" terminator, no value on a boolean flag (one grammar in the four)
         p.error("unexpected argument")
     VALUE = ("--ledger", "--trust-store", "--expect-pq-key")
@@ -855,21 +890,21 @@ def main(argv=None) -> int:
         if tok in VALUE:
             v = raw[i + 1] if i + 1 < len(raw) else None
             if v is None or v == "" or v.startswith("-"):
-                p.error(f"{tok} needs a value (got {v!r})")
+                p.error(f"{tok} needs a value, and not one that starts with -")
             i += 2
             continue
         if tok.split("=", 1)[0] in VALUE:
             v = tok.split("=", 1)[1]
             if v == "" or v.startswith("-"):
-                p.error(f"{tok.split('=', 1)[0]} needs a value (got {v!r})")
+                p.error(f"{tok.split('=', 1)[0]} needs a value, and not one that starts with -")
         i += 1
     a = p.parse_args(raw)
     if a.pack == "" or a.pack.startswith("-"):   # an unset $PACK must not be read as a path
-        p.error(f"pack path needs a value (got {a.pack!r})")
+        p.error("pack path needs a value, and not one that starts with -")
     for flag in ("ledger", "trust_store", "expect_pq_key"):
         v = getattr(a, flag)
         if v is not None and (v == "" or v.startswith("-")):   # "" or a flag as a value would silently mean "not given" (one grammar in the four, 21/09/2026)
-            p.error(f"--{flag.replace('_', '-')} needs a value (got {v!r})")
+            p.error(f"--{flag.replace('_', '-')} needs a value, and not one that starts with -")
     try:
         r = verify_pack(a.pack, a.ledger, a.trust_store, a.expect_pq_key, a.require_pq, a.require_signed)
         # `assessed` gates PASS too: a run where a present layer could not be read here is inconclusive, not a pass.

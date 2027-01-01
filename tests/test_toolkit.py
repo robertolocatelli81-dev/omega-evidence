@@ -1567,7 +1567,7 @@ class TestAAT04(unittest.TestCase):
                 r["recording_component"] = r["agent_id"]
             self.assertTrue(any("equals agent_id" in p["why"] for p in aat.verify_chain(own)["problems"]))
             # leap second and 7-digit fractions are foreign-valid instants
-            leap = json.loads(json.dumps(es)); leap[-2]["timestamp"] = "2026-12-31T23:59:59.1234567Z"; leap[-1]["timestamp"] = "2026-12-31T23:59:60Z"
+            leap = json.loads(json.dumps(es)); leap[-2]["timestamp"] = "2099-12-31T23:59:59.1234567Z"; leap[-1]["timestamp"] = "2099-12-31T23:59:60Z"
             self.assertFalse(any("calendar" in p["why"] or "monotonic" in p["why"] for p in aat.verify_chain(leap)["problems"]))
 
     def test_round3_attribution_regex_fraction_specific_messages(self):

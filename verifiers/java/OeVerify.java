@@ -543,9 +543,60 @@ public class OeVerify {
         r.put("authenticated", false); r.put("pq_protected", false);
         return r;
     }
+    // A private key on the command line by mistake (0.20.0): the rule and the forms of omega_evidence/_nucleo/arguments.py. The same
+    // arguments are refused by the four verifiers: tests/test_key_argument_20270101.py compares them.
+    static final String KEY_AS_ARGUMENT = "an argument has the form of a private key (a PEM, 43 or more hexadecimal or base64 digits, a list of 31 "
+        + "or more bytes): it is not repeated here, and nothing was read or written; for a file with such a name write ./ before it";
+    static final String WS = "\\t-\\r\\x1c-\\x20\\x85\\p{Z}";   // white space as Python's str.split has it
+    static final Pattern K_PEM = Pattern.compile("(?s)-----BEGIN.*?(?:-----END[^-]*-----|\\z)"), K_GAP = Pattern.compile("(?<!\\\\)\\\\+[nrt]|[" + WS + "]"),
+        K_BYTES = Pattern.compile("(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{1,3}(?:[:," + WS + "]++(?:0x)?[0-9A-Fa-f]{1,3}(?![0-9A-Za-z])){30,}+"),
+        K_HEX = Pattern.compile("(?<![^" + WS + "=:])[0-9A-Fa-f]++(?:[" + WS + "]++[0-9A-Fa-f]++(?![^" + WS + "=]))++"),
+        K_RUN = Pattern.compile("(?<![A-Za-z0-9+/=_.-])[A-Za-z0-9+/=_-]{43,}+(?!\\.?[A-Za-z0-9+/=_-])"), K_NAME = Pattern.compile("([^" + WS + "=]++)=");
+    static boolean isKey(String r) {
+        return !r.toLowerCase(Locale.ROOT).equals(r) && !r.toUpperCase(Locale.ROOT).equals(r) || r.matches("S[A-Z2-7]{55}")
+            || !r.contains("/") && Pattern.compile("[0-9A-Fa-f]{43}").matcher(r.replaceAll("[-_]", "")).find();
+    }
+    static long size(String s) { return s.codePoints().count(); }   // characters, as Python counts them; the possessive groups above keep a long argument off the stack
+    static boolean keyIn(Pattern p, String s, java.util.function.Predicate<String> ok) {
+        for (Matcher m = p.matcher(s); m.find();) if (ok.test(m.group()) && size(K_GAP.matcher(m.group()).replaceAll("")) >= 43) return true;
+        return false;
+    }
+    static List<String> keyTexts(String arg) {   // what of an argument can be a key; nothing of a path that is there, nor of a new name in a folder that is
+        List<String> found = new ArrayList<>(); boolean win = System.getProperty("os.name").startsWith("Windows");
+        for (int n = 0; n < 3; n++) {   // -option=NAME=VALUE
+            boolean pipe = win && arg.replace('/', '\\').toLowerCase(Locale.ROOT).startsWith("\\\\.\\pipe\\");   // not looked at, since that takes one of its instances: a name in a folder that is there
+            int i = pipe ? 9 : Math.max(arg.lastIndexOf('/'), win ? Math.max(arg.lastIndexOf('\\'), arg.lastIndexOf(':')) : -1) + 1;
+            try {
+                if (!pipe && !arg.isEmpty() && Files.exists(Path.of(arg), LinkOption.NOFOLLOW_LINKS)) return found;
+                if (pipe || !arg.substring(0, i).replace("/", "").isEmpty() && Files.isDirectory(Path.of(arg.substring(0, i)))) {
+                    arg = arg.substring(i);
+                    if (arg.matches(pipe ? "[\\p{L}\\p{N}_.+~\\\\-]*" : "[\\p{L}\\p{N}_.+~-]*")) return found;
+                }
+            } catch (InvalidPathException e) { /* not a path: it can be a key */ }
+            Matcher m = K_NAME.matcher(arg);
+            if (!m.lookingAt()) break;
+            found.add(m.group(1)); arg = arg.substring(m.end());
+        }
+        found.add(arg); return found;
+    }
+    static boolean privateKeyArgument(String[] args, Set<String> publicOptions) {
+        List<String> texts = new ArrayList<>();
+        for (int i = 0; i < args.length; i++)
+            if (!publicOptions.contains(args[i].split("=", 2)[0]) && !(i > 0 && publicOptions.contains(args[i - 1]))) texts.addAll(keyTexts(args[i]));
+        String line = String.join(" ", texts);   // $(cat key.pem) without its quotes is many arguments
+        if (keyIn(K_PEM, String.join(" ", args), k -> true) || keyIn(K_BYTES, line, k -> true) || keyIn(K_HEX, line, k -> k.matches("(?s).*[A-Fa-f].*"))) return true;
+        for (String t : texts) {
+            if (keyIn(K_RUN, t, OeVerify::isKey)) return true;
+            List<String> w = Arrays.stream(t.split("[" + WS + "]+")).filter(x -> !x.isEmpty()).toList(); int n = w.size();   // a PEM without its BEGIN line
+            if (n > 1 && w.subList(0, n - 1).stream().allMatch(x -> size(x) == size(w.get(0))) && size(w.get(n - 1)) <= size(w.get(0))
+                && keyIn(K_RUN, String.join("", w), OeVerify::isKey)) return true;
+        }
+        return false;
+    }
     static String val(String[] args, int k) { if (k >= args.length || args[k].isEmpty() || args[k].startsWith("-")) usage(); return args[k]; }   // "" or a flag as a value: usage (21/09/2026)
     static void usage() { System.err.println("usage: java OeVerify.java <pack.json> [-ledger L] [-trust-store T] [-expect-pq-key B64] [-require-pq] [-require-signed]"); System.exit(2); }
     static void run(String[] args) throws Exception {
+        if (privateKeyArgument(args, Set.of("-expect-pq-key", "--expect-pq-key"))) { System.err.println("usage: " + KEY_AS_ARGUMENT); System.exit(2); }
         String pack = null, ledger = "", trust = "", epq = ""; boolean reqPQ = false, reqSigned = false; Set<String> given = new HashSet<>();
         for (int k = 0; k < args.length; k++) {
             String a = args[k]; String v = null; if (a.startsWith("--") && a.length() > 2) a = a.substring(1);   // r4: -flag and --flag alike
