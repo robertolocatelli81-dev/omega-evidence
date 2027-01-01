@@ -14,7 +14,6 @@ shared runners are not a measurement)."""
 import json
 import os
 import platform
-import resource
 import statistics
 import sys
 import tempfile
@@ -81,6 +80,7 @@ def _rss_mib():
     if sys.platform.startswith("linux"):   # ru_maxrss of a child starts at the parent's resident size
         with open("/proc/self/status", encoding="utf-8") as f:
             return next(int(x.split()[1]) for x in f if x.startswith("VmHWM:")) / 1024.0
+    import resource   # here: Windows does not have it, and there too a key typed as an argument is refused first
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
